@@ -1,0 +1,38 @@
+# Build
+bin/
+obj/
+artifacts/
+*.user
+*.suo
+.vs/
+.idea/
+
+# Runtime state — the pair, the charter in force, the journal, and the tokens never leave the
+# machine. This folder holds a live bridge token, attached credentials, screenshots the hand took
+# of my own desktop, and raw transcripts of both sessions. None of that belongs in a repository,
+# private or not.
+.sisyphos/
+runs/
+worktrees/
+*.bridge-token
+
+# The brain is working context, not product. Same reason CLAUDE.md is out.
+# Consequence that must be said out loud: it has no GitHub backup.
+/SISYPHOS-Vault/
+.obsidian/
+
+# Working context — the rules, the brief and the design.
+#
+# The *.local.md files hold a block SISYPHOS rewrites on every turn, and that block carries the
+# live cycle. CLAUDE.md and PRD.md are not rewritten; they are ignored because they are working
+# context rather than product, the same call ROLLOUTLOUD and VACUON made.
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+AGENTS.local.md
+PRD.md
+scratchpad/
+
+# OS
+Thumbs.db
+.DS_Store
