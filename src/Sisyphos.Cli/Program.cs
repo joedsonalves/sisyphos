@@ -1,5 +1,6 @@
 using Sisyphos.Core;
 using Sisyphos.Core.Launch;
+using Sisyphos.Core.Mail;
 using Sisyphos.Core.Pair;
 using Sisyphos.Core.Workspace;
 using Sisyphos.Windows;
@@ -37,6 +38,7 @@ internal static class Program
             "open" => Open(host, launcher, paths, args),
             "close" => Close(host, launcher, args),
             "chairs" => Chairs(host, launcher, args),
+            "say" => Say(host, launcher, args),
             "windows" => List(windows),
             _ => Usage(),
         };
@@ -126,6 +128,59 @@ internal static class Program
         return 0;
     }
 
+    private static int Say(SisyphosHost host, PairLauncher launcher, string[] args)
+    {
+        if (Chair(args, "--to") is not { } to)
+        {
+            return Usage();
+        }
+
+        var text = Argument(args, "--text")
+            ?? (Argument(args, "--file") is { } file ? File.ReadAllText(file) : null);
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            Console.Error.WriteLine("Nothing to say. Pass --text or --file.");
+            return 1;
+        }
+
+        // The window has to be joined back up before anything is typed: this is a different process
+        // from the one that opened the chair.
+        if (host.Resume(to) is null || launcher.Adopt(to) is null)
+        {
+            Console.Error.WriteLine($"The {to} chair has no window on screen.");
+            return 2;
+        }
+
+        var courier = new Courier(host, new WindowsCourierHands())
+        {
+            Policy = args.Contains("--never-steal") ? FocusPolicy.NeverSteal : FocusPolicy.WaitForAGap,
+        };
+
+        var from = Chair(args, "--from") ?? (to is ChairKind.Worker ? ChairKind.Supervisor : ChairKind.Worker);
+        var kind = args.Contains("--tool") ? LetterKind.FromTool : LetterKind.FromChair;
+        var delivery = courier.Send(from, to, text, kind);
+
+        Console.WriteLine($"letter    {delivery.Letter.Id} {from} -> {to} ({kind})");
+        Console.WriteLine($"waited    {delivery.Waited.TotalMilliseconds:F0} ms");
+
+        if (!delivery.Delivered)
+        {
+            Console.Error.WriteLine(
+                courier.Queued.Count > 0
+                    ? "Held: the operator is at the keyboard and --never-steal was asked for."
+                    : "Not delivered. The foreground did not move, which is what UIPI looks like " +
+                      "from here: elevate SISYPHOS.");
+            return 3;
+        }
+
+        Console.WriteLine(delivery.LandedOnTyping
+            ? "delivered while the operator was typing"
+            : "delivered into a quiet machine");
+
+        return 0;
+    }
+
     private static int Chairs(SisyphosHost host, PairLauncher launcher, string[] args)
     {
         foreach (var kind in (ChairKind[])[ChairKind.Supervisor, ChairKind.Worker])
@@ -157,8 +212,8 @@ internal static class Program
         return 0;
     }
 
-    private static ChairKind? Chair(string[] args) =>
-        Argument(args, "--chair")?.ToLowerInvariant() switch
+    private static ChairKind? Chair(string[] args, string name = "--chair") =>
+        Argument(args, name)?.ToLowerInvariant() switch
         {
             "supervisor" => ChairKind.Supervisor,
             "worker" => ChairKind.Worker,
@@ -180,6 +235,8 @@ internal static class Program
               open   --chair supervisor|worker [--root <dir>]   opens the chair's window
               close  --chair supervisor|worker [--root <dir>]   closes it, by window, never by process
               chairs [--root <dir>]                             what each seat holds, and where it is
+              say    --to supervisor|worker --text <s> | --file <f>
+                     [--from <chair>] [--tool] [--never-steal]  types it into that chair's window
               windows                                           every SISYPHOS window on screen
 
             More verbs arrive with the items behind them.
