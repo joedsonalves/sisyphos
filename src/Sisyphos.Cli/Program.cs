@@ -3,6 +3,8 @@ using System.Text;
 
 using Sisyphos.Core.Brain;
 using Sisyphos.Core.Delegation;
+using Sisyphos.Core.Gate;
+using Sisyphos.Core.Git;
 using Sisyphos.Core.Interviewing;
 using Sisyphos.Core.Machine;
 using Sisyphos.Core.Launch;
@@ -57,6 +59,7 @@ internal static class Program
             "answers" => Answers(paths, args),
             "answered" => RecordAnswer(paths, args),
             "brain" => Brain(paths, args),
+            "gate" => Gate(paths, args),
             "runbooks" => Runbooks(args),
             "runbook" => OneRunbook(args),
             "teach" => Teach(args),
@@ -314,6 +317,31 @@ internal static class Program
         }
 
         return reading.WasWrittenByHand ? 4 : 0;
+    }
+
+    private static int Gate(SisyphosPaths paths, string[] args)
+    {
+        var gate = new MachineGate(paths);
+
+        if (args.Contains("--steps"))
+        {
+            foreach (var step in gate.Steps())
+            {
+                Console.WriteLine($"{step.Name,-12} {step.File} {step.Arguments}");
+            }
+
+            return 0;
+        }
+
+        // ⚠️ The reading is printed whole, pass or fail, and the exit code carries it too. An agent
+        // that calls this gets the same fact the supervisor will get — which is the point: there is
+        // no version of the measurement that only one of them can see.
+        var reading = gate.Run();
+        Console.WriteLine(reading.Render());
+        Console.WriteLine();
+        Console.WriteLine(new RepoFacts(paths).Read().Render());
+
+        return reading.MeasuredAnything && reading.Passed ? 0 : 1;
     }
 
     private static int RecordAnswer(SisyphosPaths paths, string[] args)
@@ -594,7 +622,11 @@ internal static class Program
                      [--goes-wrong <s>] [--worked]              writes one down
               projects [--add <dir>] [--name <s>] [--is <s>]    the projects this machine knows
               recall <project> [--note <part of a title>]       reads another project's brain
+              gate   [--steps]                                  runs the machine gate, here, now
               windows                                           every SISYPHOS window on screen
+
+            `turn` and `verdict` arrive with the bridge: they need the running host, and a second
+            process cannot close a turn the first one is holding.
 
             More verbs arrive with the items behind them.
             """);
