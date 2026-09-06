@@ -1,4 +1,5 @@
 using Sisyphos.Core;
+using Sisyphos.Core.Delegation;
 using Sisyphos.Core.Launch;
 using Sisyphos.Core.Mail;
 using Sisyphos.Core.Pair;
@@ -39,6 +40,8 @@ internal static class Program
             "close" => Close(host, launcher, args),
             "chairs" => Chairs(host, launcher, args),
             "say" => Say(host, launcher, args),
+            "charter" => PrintCharter(paths, args),
+            "amend" => Amend(paths, args),
             "windows" => List(windows),
             _ => Usage(),
         };
@@ -181,6 +184,73 @@ internal static class Program
         return 0;
     }
 
+    private static int PrintCharter(SisyphosPaths paths, string[] args)
+    {
+        var store = new CharterStore(paths);
+
+        if (Argument(args, "--seed") is { } objective)
+        {
+            store.EnsureSeeded(objective);
+        }
+
+        var reading = store.Read();
+        if (!reading.Exists)
+        {
+            Console.Error.WriteLine(
+                "There is no charter yet. The first supervisor writes one from what the operator " +
+                "said; pass --seed \"<what the operator said>\" to start it here.");
+            return 2;
+        }
+
+        // ⚠️ The warning comes first and goes to stderr, because a session reading a tampered
+        // charter down a pipe has to see it even if it only reads the first lines.
+        if (reading.WasTamperedWith)
+        {
+            Console.Error.WriteLine("! The immutable clauses in charter.md do not match the ones in force:");
+            foreach (var drift in reading.Tampering)
+            {
+                Console.Error.WriteLine($"!   {drift}");
+            }
+
+            Console.Error.WriteLine(
+                "! What is printed below is the file. What is in force is in SISYPHOS itself, and " +
+                "the next write puts the block back. This is a T3 event.");
+        }
+
+        Console.WriteLine(reading.Charter!.Render());
+        return reading.WasTamperedWith ? 4 : 0;
+    }
+
+    private static int Amend(SisyphosPaths paths, string[] args)
+    {
+        var clause = Argument(args, "--clause");
+        if (string.IsNullOrWhiteSpace(clause))
+        {
+            Console.Error.WriteLine("Which clause? Pass --clause.");
+            return 1;
+        }
+
+        var text = Argument(args, "--text")
+            ?? (Argument(args, "--to") is { } file ? File.ReadAllText(file) : null);
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            Console.Error.WriteLine("What should it say? Pass --text or --to <file>.");
+            return 1;
+        }
+
+        var result = new CharterStore(paths).Amend(clause, Argument(args, "--raises"), text);
+
+        Console.WriteLine(result.Reason);
+        if (!result.Accepted)
+        {
+            return 2;
+        }
+
+        Console.WriteLine($"previous  {result.HistoryFile}");
+        return 0;
+    }
+
     private static int Chairs(SisyphosHost host, PairLauncher launcher, string[] args)
     {
         foreach (var kind in (ChairKind[])[ChairKind.Supervisor, ChairKind.Worker])
@@ -237,6 +307,9 @@ internal static class Program
               chairs [--root <dir>]                             what each seat holds, and where it is
               say    --to supervisor|worker --text <s> | --file <f>
                      [--from <chair>] [--tool] [--never-steal]  types it into that chair's window
+              charter [--seed "<what the operator said>"]        prints the delegation in force
+              amend  --clause <name> --raises "<capability>"
+                     --text <s> | --to <file>                   changes it, if it may be changed
               windows                                           every SISYPHOS window on screen
 
             More verbs arrive with the items behind them.

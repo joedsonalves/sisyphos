@@ -44,7 +44,12 @@ public sealed class SisyphosPaths
     public string LaunchDirectory => Path.Combine(StateRoot, "launch");
 
     /// <summary>The Charter of Delegation in force, as the operator last saved it.</summary>
-    public string CharterFile => Path.Combine(StateRoot, "charter.json");
+    /// <remarks>
+    /// Markdown rather than JSON because two of its three readers are people — the operator in the
+    /// window, and whoever opens the repository — and the third is a language model that reads
+    /// prose better than it reads a schema. It is the one file here that is written to be read.
+    /// </remarks>
+    public string CharterFile => Path.Combine(StateRoot, "charter.md");
 
     /// <summary>Paths that force the triage ladder up when a turn touches them.</summary>
     public string SensitiveFile => Path.Combine(StateRoot, "sensitive.json");
