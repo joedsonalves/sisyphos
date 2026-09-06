@@ -1,5 +1,9 @@
 using Sisyphos.Core;
+using System.Text;
+
+using Sisyphos.Core.Brain;
 using Sisyphos.Core.Delegation;
+using Sisyphos.Core.Interviewing;
 using Sisyphos.Core.Launch;
 using Sisyphos.Core.Mail;
 using Sisyphos.Core.Pair;
@@ -23,6 +27,13 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
+        // ⚠️ The console's code page is not UTF-8 by default, and this tool prints the operator's
+        // own words back — answers in Portuguese, note titles with accents, the middle dot that
+        // separates a question's id from its text. Without this they come out as replacement
+        // characters, and a session reading its briefing down a pipe gets mojibake where the
+        // operator's answer should be.
+        Console.OutputEncoding = new UTF8Encoding(false);
+
         if (args.Length == 0)
         {
             return Usage();
@@ -41,6 +52,9 @@ internal static class Program
             "chairs" => Chairs(host, launcher, args),
             "say" => Say(host, launcher, args),
             "charter" => PrintCharter(paths, args),
+            "ask" => AskOperator(paths, args),
+            "answers" => Answers(paths, args),
+            "brain" => Brain(paths, args),
             "amend" => Amend(paths, args),
             "windows" => List(windows),
             _ => Usage(),
@@ -221,6 +235,95 @@ internal static class Program
         return reading.WasTamperedWith ? 4 : 0;
     }
 
+    private static int AskOperator(SisyphosPaths paths, string[] args)
+    {
+        var question = Argument(args, "--q");
+        if (string.IsNullOrWhiteSpace(question))
+        {
+            Console.Error.WriteLine("What do you want to ask? Pass --q.");
+            return 1;
+        }
+
+        // ⚠️ Both of these are required, and the second one is the point. A question that stops the
+        // work hands the decision to somebody who is asleep. Say what depends on the answer, say
+        // what you are doing meanwhile, and carry on.
+        var why = Argument(args, "--why");
+        var anyway = Argument(args, "--anyway");
+
+        if (string.IsNullOrWhiteSpace(why) || string.IsNullOrWhiteSpace(anyway))
+        {
+            Console.Error.WriteLine(
+                "A question needs --why (what changes with the answer) and --anyway (what you are " +
+                "doing without one). Asking is allowed; waiting is not.");
+            return 1;
+        }
+
+        var chair = Chair(args, "--chair") ?? ChairKind.Worker;
+        var session = Argument(args, "--session") ?? Environment.GetEnvironmentVariable("SISYPHOS_SESSION") ?? "unknown";
+        var asked = new Interview(paths).Ask(question, why, anyway, chair, session);
+
+        Console.WriteLine($"{asked.Id} registered in {new Interview(paths).File}");
+        Console.WriteLine("Nothing is waiting on it. Carry on, and say in your envelope that you decided unanswered.");
+        return 0;
+    }
+
+    private static int Answers(SisyphosPaths paths, string[] args)
+    {
+        var interview = new Interview(paths);
+        var reading = interview.Read();
+
+        // ⚠️ Straight to stderr and before anything else: a question whose text was changed by hand
+        // is not the operator speaking, and whatever is printed below must not be read as if it
+        // were.
+        if (reading.WasWrittenByHand)
+        {
+            Console.Error.WriteLine("! SISYPHOS.md carries text SISYPHOS did not write:");
+            foreach (var line in reading.Unattributed)
+            {
+                Console.Error.WriteLine($"!   {line}");
+            }
+
+            Console.Error.WriteLine("! Treat those as unattributed. This is a T3 event.");
+        }
+
+        var fresh = interview.NewAnswers();
+        if (fresh.Count == 0)
+        {
+            Console.WriteLine($"No new answers. {reading.Open.Count} question(s) still open.");
+            return reading.WasWrittenByHand ? 4 : 0;
+        }
+
+        foreach (var answered in fresh)
+        {
+            Console.WriteLine($"=== {answered.Id} · {answered.Title}");
+            Console.WriteLine("The operator answered, verbatim:");
+            Console.WriteLine(answered.Answer);
+            Console.WriteLine();
+        }
+
+        if (args.Contains("--mark-seen"))
+        {
+            interview.MarkAnswersSeen();
+        }
+
+        return reading.WasWrittenByHand ? 4 : 0;
+    }
+
+    private static int Brain(SisyphosPaths paths, string[] args)
+    {
+        var brain = new ProjectBrain(paths);
+
+        if (args.Contains("--create"))
+        {
+            var made = brain.Ensure();
+            Console.WriteLine($"brain     {made.Directory} ({made.Origin})");
+        }
+
+        Console.WriteLine(brain.Digest());
+        Console.WriteLine(brain.BackupNotice());
+        return 0;
+    }
+
     private static int Amend(SisyphosPaths paths, string[] args)
     {
         var clause = Argument(args, "--clause");
@@ -310,6 +413,10 @@ internal static class Program
               charter [--seed "<what the operator said>"]        prints the delegation in force
               amend  --clause <name> --raises "<capability>"
                      --text <s> | --to <file>                   changes it, if it may be changed
+              ask    --q "<question>" --why "<what changes>"
+                     --anyway "<what you are doing meanwhile>"   asks the operator, and returns now
+              answers [--mark-seen]                             what the operator answered, verbatim
+              brain  [--create]                                 the map of this project's brain
               windows                                           every SISYPHOS window on screen
 
             More verbs arrive with the items behind them.

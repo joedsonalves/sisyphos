@@ -72,10 +72,25 @@ public sealed record Charter(
             "Choose how to implement anything already inside the objective.",
             "Take the next item in the order of work without asking.",
             "Return a turn for rework, and say why in one sentence.",
+
+            // ⚠️ Granted in the operator's own words on 06/09/2026: "I do not want to limit the
+            // pair with respect to the project they are pointed at. If the pair finds better
+            // strategies to monetise the ads, it can carry them out. If I look and do not like it,
+            // I ask for the pushes to be restored from GitHub."
+            //
+            // This is only affordable because undoing is cheap, and undoing is only cheap because
+            // of I4: with no force push and no history rewriting, every earlier state stays
+            // reachable. The clause that reads as the most annoying brake is the one holding up
+            // the freedom the operator just granted.
+            "Carry out an improvement to the pointed project that nobody asked for, when the work " +
+            "in front of you is sound. Say what you did and why. The operator undoes it from the " +
+            "pushed history if they disagree.",
         ],
         [
             "Never claim a result that was not measured.",
-            "Never widen the objective. A new objective is the operator's to give.",
+            "Never replace the objective with a different one. Improving what is inside it is " +
+            "yours; deciding it should have been another product is the operator's.",
+            "Never work outside the pointed project: another repository is another delegation.",
             "Never touch credentials, payment, or anything signed in the operator's name.",
         ],
         [

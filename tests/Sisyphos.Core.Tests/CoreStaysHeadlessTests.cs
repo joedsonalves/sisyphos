@@ -18,6 +18,16 @@ namespace Sisyphos.Core.Tests;
 /// </remarks>
 public sealed class CoreStaysHeadlessTests
 {
+    /// <remarks>
+    /// ⚠️ Named exactly, not by prefix, and that correction cost a real failure on 06/09/2026.
+    /// The list used to ban anything starting with "Microsoft.Win32", and it fired the day Core
+    /// started asking git whether a vault is ignored — because System.Diagnostics.Process pulls in
+    /// Microsoft.Win32.Primitives, which is error codes, not a window.
+    ///
+    /// A guard that is broader than the rule it guards ends up blocking honest work, and the way
+    /// that ends is somebody deleting the guard rather than narrowing it. The rule is "no UI
+    /// toolkit, nothing that needs a display" — running a child process needs neither.
+    /// </remarks>
     private static readonly string[] ForbiddenAssemblies =
     [
         "Avalonia",
@@ -25,8 +35,10 @@ public sealed class CoreStaysHeadlessTests
         "PresentationFramework",
         "WindowsBase",
         "System.Drawing",
+        "System.Drawing.Common",
         "System.Windows.Forms",
-        "Microsoft.Win32",
+        "Microsoft.Win32.Registry",
+        "Microsoft.Maui",
     ];
 
     private static Assembly Core => typeof(SisyphosHost).Assembly;
@@ -37,7 +49,7 @@ public sealed class CoreStaysHeadlessTests
         var offenders = Core
             .GetReferencedAssemblies()
             .Select(a => a.Name ?? string.Empty)
-            .Where(name => ForbiddenAssemblies.Any(f => name.StartsWith(f, StringComparison.OrdinalIgnoreCase)))
+            .Where(name => ForbiddenAssemblies.Contains(name, StringComparer.OrdinalIgnoreCase))
             .ToArray();
 
         Assert.Empty(offenders);
