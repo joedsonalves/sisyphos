@@ -1,0 +1,87 @@
+using System.Text;
+
+using Sisyphos.Core.Pair;
+using Sisyphos.Core.Workspace;
+
+namespace Sisyphos.Core.Launch;
+
+/// <summary>
+/// Turns a session into the two strings that open its window.
+/// </summary>
+/// <remarks>
+/// In Core, with no P/Invoke and no process start anywhere near it, because this is the part that
+/// has to be read by a test. Starting a process is easy to get right and impossible to check;
+/// composing this command line is the opposite of both.
+/// </remarks>
+public sealed class ChairLaunchPlanner(SisyphosPaths paths)
+{
+    /// <summary>What a chair actually runs. Every approval prompt off, which is why the button is red.</summary>
+    public const string DefaultCommand = "claude --dangerously-skip-permissions";
+
+    /// <summary>
+    /// The characters a title may keep.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Inherited from RolloutLoud, and it weighs more here: the title is the only part of this
+    /// command line that can carry text from anywhere else, and it is also the chair's identity —
+    /// the courier finds the window by it. <c>cmd.exe</c> has no escape worth trusting, so the
+    /// answer is to not need one.
+    /// </remarks>
+    public static string SafeTitle(string title)
+    {
+        var kept = new string([.. title.Where(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '-' or '#')]);
+        var squeezed = string.Join(' ', kept.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        return squeezed.Length == 0 ? "SISYPHOS" : squeezed;
+    }
+
+    /// <summary>Plans the launch of one session, without touching the disk.</summary>
+    /// <param name="session">The session being seated.</param>
+    /// <param name="variables">What the chair needs to know: bridge address, token, its own name.</param>
+    /// <param name="inheritedNames">
+    /// Every variable name in the environment SISYPHOS is running in. The poisoned ones are cleared
+    /// in the script.
+    /// </param>
+    /// <param name="command">What to run once the environment is clean.</param>
+    public ChairLaunchPlan Plan(
+        Session session,
+        IReadOnlyDictionary<string, string> variables,
+        IEnumerable<string>? inheritedNames = null,
+        string command = DefaultCommand)
+    {
+        var title = SafeTitle(session.WindowTitle);
+        var launcher = paths.LauncherFile(session.Id);
+        var root = paths.RepositoryRoot;
+
+        var script = new StringBuilder();
+        script.AppendLine("@echo off");
+        script.AppendLine("rem SISYPHOS chair launcher. Generated per session; read it, it is the whole truth.");
+
+        foreach (var name in EnvironmentWash.Poisoned(inheritedNames ?? EnvironmentWash.PoisonedHere()))
+        {
+            script.AppendLine($"set \"{name}=\"");
+        }
+
+        foreach (var (key, value) in variables.OrderBy(v => v.Key, StringComparer.Ordinal))
+        {
+            script.AppendLine($"set \"{key}={value}\"");
+        }
+
+        script.AppendLine($"cd /d \"{root}\"");
+        script.AppendLine(command);
+
+        // ⚠️ One string, not an argument list. ProcessStartInfo.ArgumentList escapes every argument
+        // for the C runtime, which rewrites each quote as \" — and cmd.exe has no backslash escape,
+        // so it sees a stray backslash glued to each quote. It only ever breaks when a path has a
+        // space in it, which is why it survived in RolloutLoud, and this project lives in a folder
+        // called "MEU PROJETOS - PROGRAMAS".
+        //
+        // ⚠️ --suppressApplicationTitle is not decoration. Claude Code writes its own window title,
+        // and the title is what identifies the chair. Measured 05/09/2026: with the flag the title
+        // holds; without it the chair loses its name and the courier delivers to whichever window
+        // still matches.
+        var arguments =
+            $"-w new --title \"{title}\" --suppressApplicationTitle -d \"{root}\" -- cmd /k \"{launcher}\"";
+
+        return new ChairLaunchPlan(session.Id, title, root, launcher, script.ToString(), arguments);
+    }
+}

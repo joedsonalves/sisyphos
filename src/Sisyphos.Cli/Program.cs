@@ -1,0 +1,190 @@
+using Sisyphos.Core;
+using Sisyphos.Core.Launch;
+using Sisyphos.Core.Pair;
+using Sisyphos.Core.Workspace;
+using Sisyphos.Windows;
+
+namespace Sisyphos.Cli;
+
+/// <summary>
+/// <c>sisyphos</c>: the surface the two chairs use, and the one the operator uses to try a thing
+/// by hand.
+/// </summary>
+/// <remarks>
+/// It grows one verb per delivered item rather than arriving whole. A verb that exists before the
+/// thing behind it works is a verb an agent calls at three in the morning and gets a lie from, and
+/// the lie ends up in a handoff note that every successor re-reads.
+///
+/// Today it can open a chair, close it, and say what is on screen. That is item 2 and nothing else.
+/// </remarks>
+internal static class Program
+{
+    private static int Main(string[] args)
+    {
+        if (args.Length == 0)
+        {
+            return Usage();
+        }
+
+        var root = Argument(args, "--root") ?? Directory.GetCurrentDirectory();
+        var paths = SisyphosPaths.Discover(root);
+        var host = new SisyphosHost(paths, memory: new FileChairMemory(paths));
+        var windows = new WindowsChairWindows();
+        var launcher = new PairLauncher(host, windows, new ChairLaunchPlanner(paths));
+
+        return args[0].ToLowerInvariant() switch
+        {
+            "open" => Open(host, launcher, paths, args),
+            "close" => Close(host, launcher, args),
+            "chairs" => Chairs(host, launcher, args),
+            "windows" => List(windows),
+            _ => Usage(),
+        };
+    }
+
+    private static int Open(SisyphosHost host, PairLauncher launcher, SisyphosPaths paths, string[] args)
+    {
+        if (Chair(args) is not { } kind)
+        {
+            return Usage();
+        }
+
+        // ⚠️ Said before the window opens, not after. UIPI will not let a process that is not
+        // elevated send input to one that is, so a non-elevated launch produces two chairs that
+        // work perfectly and cannot be spoken to — and that failure looks exactly like a healthy
+        // loop until the first message goes nowhere.
+        var elevation = new WindowsElevation();
+        if (!elevation.IsElevated)
+        {
+            Console.WriteLine(
+                "! SISYPHOS is not elevated. The chair will open, and window-to-window mail to it " +
+                "will not work if it ends up elevated. Elevate SISYPHOS to be the broker.");
+        }
+
+        // The seat comes first: the launcher file is named after the session, and the window title
+        // is derived from it.
+        //
+        // --command exists so the launch can be tried without spending a session. A chair opened
+        // with the real command is a Claude Code session with every approval prompt off, and
+        // "does the window open where I asked" is not a question worth paying for.
+        var result = launcher.Open(
+            kind,
+            new Dictionary<string, string>
+            {
+                ["SISYPHOS_CHAIR"] = kind.ToString().ToLowerInvariant(),
+                ["SISYPHOS_ROOT"] = paths.RepositoryRoot,
+            },
+            Argument(args, "--command"));
+
+        Console.WriteLine($"session   {result.Session.Id}");
+        Console.WriteLine($"title     {result.Plan.Title}");
+        Console.WriteLine($"launcher  {result.Plan.LauncherPath}");
+
+        switch (result.Outcome)
+        {
+            case LaunchOutcome.Opened:
+                Console.WriteLine($"window    {result.Window}");
+                Console.WriteLine($"elevated  {new WindowsElevation().IsElevatedProcess(result.Window!.Pid)}");
+                return 0;
+
+            case LaunchOutcome.TitleAlreadyTaken:
+                Console.Error.WriteLine(
+                    $"A window is already called '{result.Plan.Title}'. Two chairs with one name is " +
+                    "worse than none: the courier would pick whichever it enumerated first.");
+                return 2;
+
+            default:
+                Console.Error.WriteLine(
+                    "wt.exe was started and no window with that title ever appeared. The launcher " +
+                    "above is the whole truth about what was asked for — read it.");
+                return 3;
+        }
+    }
+
+    private static int Close(SisyphosHost host, PairLauncher launcher, string[] args)
+    {
+        if (Chair(args) is not { } kind)
+        {
+            return Usage();
+        }
+
+        // A fresh process has an empty seat; the chair's name is on disk, and the window is on
+        // screen. Resume joins the two back up.
+        if (host.Resume(kind) is null)
+        {
+            Console.Error.WriteLine($"The {kind} chair has never been opened here.");
+            return 2;
+        }
+
+        if (!launcher.Close(kind))
+        {
+            Console.Error.WriteLine($"No window found for the {kind} chair, or it refused to close.");
+            return 3;
+        }
+
+        Console.WriteLine($"closed    {kind}");
+        return 0;
+    }
+
+    private static int Chairs(SisyphosHost host, PairLauncher launcher, string[] args)
+    {
+        foreach (var kind in (ChairKind[])[ChairKind.Supervisor, ChairKind.Worker])
+        {
+            var session = host.Resume(kind);
+            var window = session is null ? null : launcher.Adopt(kind);
+
+            Console.WriteLine(
+                $"{kind,-11} {session?.Id ?? "-",-14} {(window is null ? "no window" : window.ToString())}");
+        }
+
+        return 0;
+    }
+
+    private static int List(IChairWindows windows)
+    {
+        var found = windows.Find("SISYPHOS");
+        if (found.Count == 0)
+        {
+            Console.WriteLine("No SISYPHOS windows on screen.");
+            return 0;
+        }
+
+        foreach (var window in found)
+        {
+            Console.WriteLine(window.ToString());
+        }
+
+        return 0;
+    }
+
+    private static ChairKind? Chair(string[] args) =>
+        Argument(args, "--chair")?.ToLowerInvariant() switch
+        {
+            "supervisor" => ChairKind.Supervisor,
+            "worker" => ChairKind.Worker,
+            _ => null,
+        };
+
+    private static string? Argument(string[] args, string name)
+    {
+        var index = Array.FindIndex(args, a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
+        return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
+    }
+
+    private static int Usage()
+    {
+        Console.WriteLine(
+            """
+            sisyphos — the pair's hands and mouth.
+
+              open   --chair supervisor|worker [--root <dir>]   opens the chair's window
+              close  --chair supervisor|worker [--root <dir>]   closes it, by window, never by process
+              chairs [--root <dir>]                             what each seat holds, and where it is
+              windows                                           every SISYPHOS window on screen
+
+            More verbs arrive with the items behind them.
+            """);
+
+        return 1;
+    }
+}

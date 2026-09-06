@@ -1,3 +1,4 @@
+using Sisyphos.Core.Launch;
 using Sisyphos.Core.Pair;
 using Sisyphos.Core.Workspace;
 
@@ -38,15 +39,17 @@ public sealed class SisyphosHost
     private readonly Dictionary<string, Turn> _turns = new(StringComparer.Ordinal);
     private readonly List<Turn> _closed = [];
     private readonly TimeProvider _clock;
+    private readonly IChairMemory? _memory;
     private Rotation? _rotation;
     private int _cycle = 1;
     private int _turnsOpened;
     private int _rotationsBegun;
 
-    public SisyphosHost(SisyphosPaths paths, TimeProvider? clock = null)
+    public SisyphosHost(SisyphosPaths paths, TimeProvider? clock = null, IChairMemory? memory = null)
     {
         Paths = paths;
         _clock = clock ?? TimeProvider.System;
+        _memory = memory;
         Paths.EnsureCreated();
     }
 
@@ -134,6 +137,53 @@ public sealed class SisyphosHost
 
         SessionSeated?.Invoke(seated);
         return seated;
+    }
+
+    /// <summary>
+    /// Puts the chair's last recorded session back in its seat, for a process that did not open it.
+    /// </summary>
+    /// <remarks>
+    /// Not a second <see cref="Seat"/>: nothing new is created, no ordinal is consumed, and no
+    /// <see cref="SessionSeated"/> is announced, because nobody sat down — this is recovering a
+    /// name that was written to disk by whoever did. It is what lets `sisyphos close` in a fresh
+    /// process know which window belongs to the worker.
+    /// </remarks>
+    /// <returns>The session now in the seat, or null when the chair has no memory to resume.</returns>
+    public Session? Resume(ChairKind kind)
+    {
+        lock (_gate)
+        {
+            var chair = ChairFor(kind);
+            if (chair.Current is { } live)
+            {
+                return live;
+            }
+
+            chair.Current = _memory?.Last(kind);
+            return chair.Current;
+        }
+    }
+
+    /// <summary>Records the window a chair is on screen as.</summary>
+    /// <remarks>
+    /// Under the same lock as everything else, because "which window is the worker" is read by the
+    /// courier while the launcher is writing it — the ordinary case the moment a chair rotates.
+    /// </remarks>
+    public void AttachWindow(ChairKind kind, ChairWindow window)
+    {
+        lock (_gate)
+        {
+            ChairFor(kind).Window = window;
+        }
+    }
+
+    /// <summary>Forgets a chair's window. The seat stays; only the screen changed.</summary>
+    public void DetachWindow(ChairKind kind)
+    {
+        lock (_gate)
+        {
+            ChairFor(kind).Window = null;
+        }
     }
 
     /// <summary>Opens a chair's move in the current cycle.</summary>
@@ -341,10 +391,17 @@ public sealed class SisyphosHost
     // rotation the outgoing session has been retired and is still the current one for another
     // line or two. Counting both would skip an ordinal, and the ordinal is what the window title
     // shows and what the launcher file is named after.
+    //
+    // ⚠️ And never below what the chair's memory has already handed out. Without that, a second
+    // process — the CLI, an app restarted after a crash — starts counting at one and opens a
+    // window with the same title as the live chair. Two windows with one name is the state the
+    // courier cannot resolve, and its way of not resolving it is to deliver to the wrong one.
     private Session NewSession(Chair chair)
     {
-        var ordinal = chair.Retired.Count + 1;
-        return new Session($"{Name(chair.Kind)}-{ordinal}", chair.Kind, ordinal, _clock.GetUtcNow());
+        var ordinal = Math.Max(chair.Retired.Count, _memory?.LastOrdinal(chair.Kind) ?? 0) + 1;
+        var session = new Session($"{Name(chair.Kind)}-{ordinal}", chair.Kind, ordinal, _clock.GetUtcNow());
+        _memory?.Record(session);
+        return session;
     }
 
     private static string Name(ChairKind kind) => kind is ChairKind.Supervisor ? "supervisor" : "worker";

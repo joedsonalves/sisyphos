@@ -22,6 +22,15 @@ public sealed class Chair(ChairKind kind)
     /// <summary>The turn this chair has open, or null when it is not this chair's move.</summary>
     public Turn? OpenTurn { get; internal set; }
 
+    /// <summary>The window this chair is on screen as, or null before it is opened.</summary>
+    /// <remarks>
+    /// On the chair rather than on the session because the window outlives neither and both: a
+    /// rotation replaces the session behind the same seat, and whether it also replaces the window
+    /// is a question the launcher answers, not this type. Keeping it here means the courier always
+    /// has one place to ask "where do I deliver to the worker".
+    /// </remarks>
+    public Launch.ChairWindow? Window { get; internal set; }
+
     /// <summary>Sessions that have already handed off, oldest first.</summary>
     public IReadOnlyList<Session> Retired => _retired;
 

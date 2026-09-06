@@ -200,7 +200,7 @@ public sealed class HostInvariantTests
         Assert.Equal("worker-1", first.Id);
         Assert.Equal("worker-2", second.Id);
         Assert.Equal(2, second.Ordinal);
-        Assert.Equal("SISYPHOS · Worker #2", second.WindowTitle);
+        Assert.Equal("SISYPHOS Worker #2", second.WindowTitle);
         Assert.Equal(SessionState.Live, second.State);
 
         Assert.Equal(second, space.Host.Worker.Current);

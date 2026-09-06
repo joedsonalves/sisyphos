@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The surface the agents use, and the one the operator uses to try a thing by hand. It grows
+       one verb per delivered item rather than arriving whole: a verb that exists before the thing
+       behind it works is a verb an agent calls and gets a lie from. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Sisyphos.Cli</RootNamespace>
+    <AssemblyName>sisyphos</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Sisyphos.Core\Sisyphos.Core.csproj" />
+    <ProjectReference Include="..\Sisyphos.Windows\Sisyphos.Windows.csproj" />
+  </ItemGroup>
+
+</Project>

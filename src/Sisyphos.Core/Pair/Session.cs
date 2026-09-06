@@ -31,6 +31,11 @@ public sealed record Session(
     /// and the shell that receives it has no escape worth trusting. It is composed here from a
     /// chair name and an integer — both of which SISYPHOS owns — precisely so no caller is ever
     /// tempted to pass a string through.
+    ///
+    /// ⚠️ Plain ASCII, deliberately. The operator's interface is allowed a middle dot; this string
+    /// is not, because it is retyped by <c>cmd.exe</c>, read back out of a window title, and
+    /// compared character by character to find the chair. A decorative character in an identifier
+    /// that crosses a console code page is a bug waiting for a machine with a different one.
     /// </remarks>
-    public string WindowTitle => $"SISYPHOS · {Chair} #{Ordinal}";
+    public string WindowTitle => $"SISYPHOS {Chair} #{Ordinal}";
 }

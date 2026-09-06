@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Everything that needs a desktop lives here, and nothing else does. The target framework says
+       -windows so the platform analyser can tell me, at build time, when a call I made is not
+       available everywhere the assembly claims to run. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Sisyphos.Windows</RootNamespace>
+    <!-- Required by [LibraryImport]: the generator emits the marshalling stubs as unsafe code.
+         It is on HERE and nowhere else — Core has no interop at all, and a test fails if it grows
+         any. The alternative is [DllImport], which needs no unsafe block and also does its
+         marshalling at run time behind a reflection-based stub; the generated version is checked
+         at build time, which is the half of the trade that matters when the call is to a window
+         the tool must not lose. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Sisyphos.Core\Sisyphos.Core.csproj" />
+  </ItemGroup>
+
+</Project>
