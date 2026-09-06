@@ -90,29 +90,12 @@ public sealed class Interview(SisyphosPaths paths, TimeProvider? clock = null)
             return $"{Path.GetFileName(File)} is already tracked by this repository. Left alone.";
         }
 
-        var excludeFile = Path.Combine(gitDirectory, "info", "exclude");
-        var line = $"/{Path.GetFileName(File)}";
+        var result = Workspace.RepoIgnore.LocalOnly(
+            paths.RepositoryRoot,
+            $"/{Path.GetFileName(File)}",
+            "the operator's interview for this project: working context, not this repository's product");
 
-        if (System.IO.File.Exists(excludeFile) &&
-            System.IO.File.ReadAllLines(excludeFile).Any(l => l.Trim() == line))
-        {
-            return null;
-        }
-
-        Directory.CreateDirectory(Path.GetDirectoryName(excludeFile)!);
-        System.IO.File.AppendAllText(
-            excludeFile,
-            Environment.NewLine +
-            "# SISYPHOS: the operator's interview for this project. Working context, not product," +
-            Environment.NewLine +
-            "# and kept out of this repository's history by its owner's rule. This file is local to" +
-            Environment.NewLine +
-            "# this clone and is never committed." +
-            Environment.NewLine +
-            line +
-            Environment.NewLine);
-
-        return $"{line} added to .git/info/exclude, so it stays out of this project's history.";
+        return result.Where is Workspace.IgnoredIn.AlreadyIgnored ? null : result.Said;
     }
 
     private bool IsTracked()
@@ -210,6 +193,45 @@ public sealed class Interview(SisyphosPaths paths, TimeProvider? clock = null)
         var contents = new InterviewContents(
             [.. reading.Contents.Questions.Where(q => q.Number != number)],
             [.. reading.Contents.Retired, new Retired(question.Id, question.Title, noteInVault)]);
+
+        WriteAndRecord(contents);
+        return true;
+    }
+
+    /// <summary>
+    /// Writes down an answer that arrived somewhere other than the file.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ A gap the operator found by using the thing: he answered two questions <b>in
+    /// conversation</b> rather than by typing into <c>SISYPHOS.md</c>, and there was no honest way
+    /// to record that. Pasting his words in as if he had typed them would make a relayed answer
+    /// indistinguishable from one he wrote — which is the forgery the whole hash ledger exists to
+    /// prevent, committed by the tool itself.
+    ///
+    /// So a relayed answer is marked as relayed, in the file, permanently. Whoever reads it later
+    /// can see that a second pair of hands was involved, and the operator can correct it by typing
+    /// over it — which is what the file is for.
+    /// </remarks>
+    /// <param name="number">Which question.</param>
+    /// <param name="answer">The operator's words, as close to verbatim as they were given.</param>
+    /// <param name="heardWhere">Where they were said. Goes into the file.</param>
+    public bool RecordRelayedAnswer(int number, string answer, string heardWhere)
+    {
+        var reading = Read();
+        if (reading.Contents.Questions.FirstOrDefault(q => q.Number == number) is not { } question)
+        {
+            return false;
+        }
+
+        var marked =
+            $"[relayed, not typed here: the operator said this {heardWhere}]" +
+            Environment.NewLine + answer.Trim();
+
+        var contents = reading.Contents with
+        {
+            Questions = [.. reading.Contents.Questions.Select(q =>
+                q.Number == number ? question with { Answer = marked } : q)],
+        };
 
         WriteAndRecord(contents);
         return true;

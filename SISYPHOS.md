@@ -15,7 +15,8 @@ O SDK esta em %LOCALAPPDATA%\Android\Sdk e o adb responde, mas o studio64.exe na
 
 **Without an answer:** Escrevi os runbooks do que da para verificar sozinho: adb, o SDK, e o Python. O de abrir o Android Studio fica sem existir ate voce responder, em vez de existir com um caminho chutado.
 
-R:
+R: [relayed, not typed here: the operator said this em conversa, 06/09/2026]
+Nao esta instalado.
 
 ## Q2 · Voce usa o scrcpy nesta maquina? Se sim, de onde ele roda?
 
@@ -25,5 +26,6 @@ Voce citou abrir o scrcpy como um dos ensinos. Procurei em winget, scoop, chocol
 
 **Without an answer:** Nao escrevi runbook nenhum para ele. Se voce quiser, eu instalo pelo winget e escrevo o runbook com o caminho real depois.
 
-R:
+R: [relayed, not typed here: the operator said this em conversa, 06/09/2026]
+Ficava no C:. Nao esta mais, nao sei por que. Pode instalar.
 

@@ -55,6 +55,7 @@ internal static class Program
             "charter" => PrintCharter(paths, args),
             "ask" => AskOperator(paths, args),
             "answers" => Answers(paths, args),
+            "answered" => RecordAnswer(paths, args),
             "brain" => Brain(paths, args),
             "runbooks" => Runbooks(args),
             "runbook" => OneRunbook(args),
@@ -315,6 +316,30 @@ internal static class Program
         return reading.WasWrittenByHand ? 4 : 0;
     }
 
+    private static int RecordAnswer(SisyphosPaths paths, string[] args)
+    {
+        // ⚠️ Only ever writes a marked, relayed answer. There is no way here to write an answer as
+        // if the operator had typed it — that would be the tool forging the one voice it is not
+        // allowed to speak in.
+        if (!int.TryParse(Argument(args, "--q")?.TrimStart('Q', 'q'), out var number) ||
+            Argument(args, "--text") is not { } text)
+        {
+            Console.Error.WriteLine("Needs --q <number> and --text \"<what the operator said>\".");
+            return 1;
+        }
+
+        var heard = Argument(args, "--heard") ?? "in conversation";
+
+        if (!new Interview(paths).RecordRelayedAnswer(number, text, heard))
+        {
+            Console.Error.WriteLine($"No open question Q{number}.");
+            return 2;
+        }
+
+        Console.WriteLine($"Q{number} answered, marked as relayed ({heard}).");
+        return 0;
+    }
+
     private static int Brain(SisyphosPaths paths, string[] args)
     {
         var brain = new ProjectBrain(paths);
@@ -560,6 +585,7 @@ internal static class Program
               ask    --q "<question>" --why "<what changes>"
                      --anyway "<what you are doing meanwhile>"   asks the operator, and returns now
               answers [--mark-seen]                             what the operator answered, verbatim
+              answered --q <n> --text <s> [--heard <where>]     records an answer given elsewhere
               brain  [--create]                                 the map of this project's brain
               runbooks                                          what this machine knows how to do
               runbook <name> [--worked]                         opens one; --worked dates it today
