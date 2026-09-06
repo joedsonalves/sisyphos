@@ -1,0 +1,30 @@
+<Project>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+
+    <!-- ⚠️ Deliberately NOT InvariantGlobalization, and this is the one property here that is a
+         decision rather than a default.
+
+         RolloutLoud ships it true, and it turns CultureInfo.CurrentUICulture into the invariant
+         culture: TwoLetterISOLanguageName reads "iv", which is in no language table, so the
+         window falls back to English on every machine — while every localization test passes,
+         because tests call Initialize with an explicit tag and never take the startup path.
+
+         Windows carries ICU since Windows 10 1703, so leaving it off costs nothing here that it
+         would cost on a trimmed portable build for another OS. This project is Windows-only and
+         assumed. -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+
+    <Version>0.1.0</Version>
+    <Authors>joedsonalves</Authors>
+    <Product>SISYPHOS</Product>
+    <RepositoryUrl>https://github.com/joedsonalves/sisyphos</RepositoryUrl>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Core never references a UI toolkit and never carries a P/Invoke. Not for portability —
+       SISYPHOS is Windows-only and says so — but because it is what lets the whole suite run in
+       seconds with no window and no display. CoreStaysHeadlessTests fails if that stops being
+       true. -->
+  <PropertyGroup>
+    <RootNamespace>Sisyphos.Core</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Sisyphos.Core.Tests" />
+  </ItemGroup>
+
+</Project>
