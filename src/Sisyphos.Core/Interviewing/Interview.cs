@@ -55,6 +55,96 @@ public sealed class Interview(SisyphosPaths paths, TimeProvider? clock = null)
 
     private string Project => new DirectoryInfo(paths.RepositoryRoot).Name;
 
+    /// <summary>
+    /// Keeps the interview out of the pointed project's history, without touching its
+    /// <c>.gitignore</c>.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ The operator's correction, 06/09/2026: <i>"o SISYPHOS.md do próprio SISYPHOS não tem
+    /// problema; o SISYPHOS.md do projeto 'chapeuzinho' não tem porque ir para o repo"</i>. The
+    /// interview is working context for that project, the same class of thing as its CLAUDE.md and
+    /// its vault — not a file its owner asked to keep in their history.
+    ///
+    /// It goes in <c>.git/info/exclude</c>, not in <c>.gitignore</c>. That distinction is the whole
+    /// reason this is allowed to exist at all: <c>.gitignore</c> is a tracked file belonging to
+    /// whoever owns the repository, and editing it would commit a decision in their name. The
+    /// exclude file is per-clone, never committed, and invisible to everyone else who clones the
+    /// project.
+    ///
+    /// ⚠️ And it never touches a repository that already tracks the file. Being tracked is a
+    /// decision somebody made on purpose — this one is tracked in SISYPHOS's own repository, by the
+    /// operator's word — and quietly excluding a tracked file would make it look deleted on the
+    /// next status.
+    /// </remarks>
+    /// <returns>What was done, in words, or null when there was nothing to do.</returns>
+    public string? KeepOutOfHistory()
+    {
+        var gitDirectory = Path.Combine(paths.RepositoryRoot, ".git");
+        if (!Directory.Exists(gitDirectory))
+        {
+            return null;
+        }
+
+        if (IsTracked())
+        {
+            return $"{Path.GetFileName(File)} is already tracked by this repository. Left alone.";
+        }
+
+        var excludeFile = Path.Combine(gitDirectory, "info", "exclude");
+        var line = $"/{Path.GetFileName(File)}";
+
+        if (System.IO.File.Exists(excludeFile) &&
+            System.IO.File.ReadAllLines(excludeFile).Any(l => l.Trim() == line))
+        {
+            return null;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(excludeFile)!);
+        System.IO.File.AppendAllText(
+            excludeFile,
+            Environment.NewLine +
+            "# SISYPHOS: the operator's interview for this project. Working context, not product," +
+            Environment.NewLine +
+            "# and kept out of this repository's history by its owner's rule. This file is local to" +
+            Environment.NewLine +
+            "# this clone and is never committed." +
+            Environment.NewLine +
+            line +
+            Environment.NewLine);
+
+        return $"{line} added to .git/info/exclude, so it stays out of this project's history.";
+    }
+
+    private bool IsTracked()
+    {
+        try
+        {
+            using var git = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "git",
+                Arguments = $"ls-files --error-unmatch \"{Path.GetFileName(File)}\"",
+                WorkingDirectory = paths.RepositoryRoot,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            });
+
+            if (git is null)
+            {
+                return false;
+            }
+
+            git.WaitForExit(10_000);
+            return git.ExitCode == 0;
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            // No git on the path is not a reason to refuse to ask a question. The worst case is an
+            // interview file that somebody commits on purpose.
+            return false;
+        }
+    }
+
     public InterviewReading Read()
     {
         if (!System.IO.File.Exists(File))
@@ -86,6 +176,7 @@ public sealed class Interview(SisyphosPaths paths, TimeProvider? clock = null)
         var contents = reading.Contents with { Questions = [.. reading.Contents.Questions, question] };
 
         WriteAndRecord(contents);
+        KeepOutOfHistory();
         return question;
     }
 

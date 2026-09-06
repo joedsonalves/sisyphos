@@ -4,6 +4,7 @@ using System.Text;
 using Sisyphos.Core.Brain;
 using Sisyphos.Core.Delegation;
 using Sisyphos.Core.Interviewing;
+using Sisyphos.Core.Machine;
 using Sisyphos.Core.Launch;
 using Sisyphos.Core.Mail;
 using Sisyphos.Core.Pair;
@@ -55,6 +56,11 @@ internal static class Program
             "ask" => AskOperator(paths, args),
             "answers" => Answers(paths, args),
             "brain" => Brain(paths, args),
+            "runbooks" => Runbooks(args),
+            "runbook" => OneRunbook(args),
+            "teach" => Teach(args),
+            "projects" => Projects(paths, args),
+            "recall" => Recall(args),
             "amend" => Amend(paths, args),
             "windows" => List(windows),
             _ => Usage(),
@@ -324,6 +330,144 @@ internal static class Program
         return 0;
     }
 
+    // Knowledge, not Machine: a method called Machine would shadow the namespace it comes from.
+    private static MachineKnowledge Knowledge(string[] args) => new(Argument(args, "--machine-root"));
+
+    private static int Runbooks(string[] args)
+    {
+        Console.WriteLine(Knowledge(args).Digest(DateOnly.FromDateTime(DateTime.Now)));
+        return 0;
+    }
+
+    private static int OneRunbook(string[] args)
+    {
+        var name = args.Length > 1 ? args[1] : Argument(args, "--name");
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            Console.Error.WriteLine("Which one? `sisyphos runbook <name>`.");
+            return 1;
+        }
+
+        var machine = Knowledge(args);
+        if (machine.Open(name) is not { } runbook)
+        {
+            Console.Error.WriteLine($"Nothing written down here called '{name}'.");
+            return 2;
+        }
+
+        // Confirming has to stay cheap or it does not happen, so it is a flag on reading rather
+        // than a command of its own.
+        if (args.Contains("--worked"))
+        {
+            runbook = machine.Confirm(runbook.Slug, DateOnly.FromDateTime(DateTime.Now))!;
+        }
+
+        Console.WriteLine(runbook.Render());
+        return 0;
+    }
+
+    private static int Teach(string[] args)
+    {
+        var title = Argument(args, "--title");
+        var command = Argument(args, "--command");
+
+        if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(command))
+        {
+            Console.Error.WriteLine("A runbook needs --title and --command. Optional: --name, --precondition, --looks-right, --goes-wrong.");
+            return 1;
+        }
+
+        var taught = Knowledge(args).Teach(new Runbook(
+            Argument(args, "--name") ?? title,
+            title,
+            command,
+            Many(args, "--precondition"),
+            Argument(args, "--looks-right") ?? "not recorded yet",
+            Many(args, "--goes-wrong"),
+
+            // ⚠️ Never dated by the act of writing it down. A runbook is confirmed by someone
+            // running it, and dating it here would make every guess look checked.
+            args.Contains("--worked") ? DateOnly.FromDateTime(DateTime.Now) : null));
+
+        Console.WriteLine($"{taught.Slug}: {taught.Title}");
+        Console.WriteLine(taught.NeverConfirmed ? "never confirmed — run it and pass --worked" : "confirmed today");
+        return 0;
+    }
+
+    private static int Projects(SisyphosPaths paths, string[] args)
+    {
+        var machine = Knowledge(args);
+
+        if (args.Contains("--add"))
+        {
+            var root = Argument(args, "--add") ?? paths.RepositoryRoot;
+            var brain = new ProjectBrain(new SisyphosPaths(root));
+            var vault = brain.Locate();
+
+            var added = machine.Register(new KnownProject(
+                Argument(args, "--name") ?? brain.ProjectName,
+                Path.GetFullPath(root),
+                vault.Origin == VaultOrigin.Missing ? null : vault.Directory,
+                Argument(args, "--is") ?? "no description recorded"));
+
+            Console.WriteLine($"remembered {added.Name} at {added.Root}");
+        }
+
+        foreach (var project in machine.Projects())
+        {
+            Console.WriteLine($"{project.Name,-16} {project.OneLine}");
+            Console.WriteLine($"{string.Empty,-16} {project.Root}");
+            Console.WriteLine($"{string.Empty,-16} brain: {project.Vault ?? "none recorded"}");
+        }
+
+        return 0;
+    }
+
+    private static int Recall(string[] args)
+    {
+        var project = args.Length > 1 && !args[1].StartsWith("--", StringComparison.Ordinal)
+            ? args[1]
+            : Argument(args, "--project");
+
+        if (string.IsNullOrWhiteSpace(project))
+        {
+            Console.Error.WriteLine("Whose brain? `sisyphos recall <project> [--note <part of a title>]`.");
+            return 1;
+        }
+
+        var machine = Knowledge(args);
+
+        if (Argument(args, "--note") is { } note)
+        {
+            var found = machine.ReadNote(project, note);
+            if (found is null)
+            {
+                Console.Error.WriteLine($"No note matching '{note}' in {project}'s brain.");
+                return 2;
+            }
+
+            Console.WriteLine(found);
+            return 0;
+        }
+
+        Console.WriteLine(machine.Recall(project));
+        return 0;
+    }
+
+    private static IReadOnlyList<string> Many(string[] args, string name)
+    {
+        var found = new List<string>();
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase))
+            {
+                found.Add(args[i + 1]);
+            }
+        }
+
+        return found;
+    }
+
     private static int Amend(SisyphosPaths paths, string[] args)
     {
         var clause = Argument(args, "--clause");
@@ -417,6 +561,13 @@ internal static class Program
                      --anyway "<what you are doing meanwhile>"   asks the operator, and returns now
               answers [--mark-seen]                             what the operator answered, verbatim
               brain  [--create]                                 the map of this project's brain
+              runbooks                                          what this machine knows how to do
+              runbook <name> [--worked]                         opens one; --worked dates it today
+              teach  --title <s> --command <s> [--name <s>]
+                     [--precondition <s>] [--looks-right <s>]
+                     [--goes-wrong <s>] [--worked]              writes one down
+              projects [--add <dir>] [--name <s>] [--is <s>]    the projects this machine knows
+              recall <project> [--note <part of a title>]       reads another project's brain
               windows                                           every SISYPHOS window on screen
 
             More verbs arrive with the items behind them.

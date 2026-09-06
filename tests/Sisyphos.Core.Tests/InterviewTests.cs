@@ -293,6 +293,52 @@ public sealed class InterviewTests
     }
 
     [Fact]
+    public void The_interview_is_kept_out_of_a_pointed_projects_history()
+    {
+        // ⚠️ The operator's rule: the interview for someone else's project has no business in that
+        // project's repository. It goes in .git/info/exclude and never in .gitignore — the second
+        // is a tracked file belonging to whoever owns the repo, and editing it would commit a
+        // decision in their name.
+        using var space = TestWorkspace.Create();
+        Directory.CreateDirectory(Path.Combine(space.Root, ".git"));
+        var interview = Fresh(space);
+
+        Ask(interview);
+
+        var exclude = Path.Combine(space.Root, ".git", "info", "exclude");
+        Assert.True(File.Exists(exclude));
+        Assert.Contains("/SISYPHOS.md", File.ReadAllText(exclude), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(space.Root, ".gitignore")));
+    }
+
+    [Fact]
+    public void The_exclusion_is_written_once_and_not_on_every_question()
+    {
+        using var space = TestWorkspace.Create();
+        Directory.CreateDirectory(Path.Combine(space.Root, ".git"));
+        var interview = Fresh(space);
+
+        Ask(interview, "First?");
+        Ask(interview, "Second?");
+        Ask(interview, "Third?");
+
+        var exclude = File.ReadAllLines(Path.Combine(space.Root, ".git", "info", "exclude"));
+        Assert.Single(exclude, l => l.Trim() == "/SISYPHOS.md");
+    }
+
+    [Fact]
+    public void A_project_that_is_not_a_repository_gets_no_exclude_file_invented_for_it()
+    {
+        using var space = TestWorkspace.Create();
+        var interview = Fresh(space);
+
+        Ask(interview);
+
+        Assert.Null(interview.KeepOutOfHistory());
+        Assert.False(Directory.Exists(Path.Combine(space.Root, ".git")));
+    }
+
+    [Fact]
     public void There_is_no_file_until_something_is_asked()
     {
         using var space = TestWorkspace.Create();
