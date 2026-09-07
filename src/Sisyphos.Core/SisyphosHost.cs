@@ -51,6 +51,38 @@ public sealed class SisyphosHost
         _clock = clock ?? TimeProvider.System;
         _memory = memory;
         Paths.EnsureCreated();
+        KeptOutOfHistory = ProtectTheStateRoot();
+    }
+
+    /// <summary>What was done to keep the state root out of the pointed project's history.</summary>
+    public string? KeptOutOfHistory { get; }
+
+    /// <summary>
+    /// Makes sure <c>.sisyphos/</c> can never be committed by the project it is sitting in.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Found by running a whole cycle in a fresh repository: the dossier listed
+    /// <c>.sisyphos/bridge.json</c> among the files that changed, which means the first accepted
+    /// cycle in any new project would have committed and pushed <b>the bridge token in clear
+    /// text</b>, along with chair state and transcripts.
+    ///
+    /// It goes in the tracked <c>.gitignore</c> rather than in <c>.git/info/exclude</c>, and the
+    /// difference matters here more than anywhere else: "this must never be published" has to hold
+    /// for every clone and every push, not only for the machine that happened to create the file.
+    /// That is precisely the authorisation the operator gave — <i>"imagina se por ventura no
+    /// processo ele cria um arquivo que não deve ser de conhecimento público e precisa pushar"</i>.
+    ///
+    /// Done at construction because construction is the moment SISYPHOS starts working in a folder,
+    /// and there is no later moment that is still early enough.
+    /// </remarks>
+    private string? ProtectTheStateRoot()
+    {
+        var result = RepoIgnore.MustNotBePublished(
+            Paths.RepositoryRoot,
+            "/" + Path.GetFileName(Paths.StateRoot) + "/",
+            "SISYPHOS's own state: the bridge token in clear text, chair state, and transcripts");
+
+        return result.Where is IgnoredIn.GitIgnore ? result.Said : null;
     }
 
     /// <summary>Raised after a turn closes, outside the lock.</summary>

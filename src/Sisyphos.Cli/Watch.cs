@@ -84,6 +84,17 @@ internal static class Watch
                 screen.AppendLine();
             }
 
+            // ⚠️ Unpushed commits get their own line on the screen, because clause I2 is the one
+            // the operator's ability to undo anything rests on. Work that never left the machine is
+            // work that cannot be restored from the pushes.
+            if (root.TryGetProperty("unpushed", out var unpushed) &&
+                unpushed.ValueKind is JsonValueKind.Number &&
+                unpushed.GetInt32() > 0)
+            {
+                screen.AppendLine($"⚠  {unpushed.GetInt32()} commit(s) have NOT left this machine. `sisyphos journal --push`");
+                screen.AppendLine();
+            }
+
             if (root.TryGetProperty("rotating", out var rotating) && rotating.ValueKind is JsonValueKind.String)
             {
                 screen.AppendLine($"↻  the {rotating.GetString()} chair is handing off");

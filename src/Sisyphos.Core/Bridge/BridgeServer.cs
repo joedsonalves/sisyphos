@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+using Sisyphos.Core.Git;
 using Sisyphos.Core.Interviewing;
 using Sisyphos.Core.Mail;
 using Sisyphos.Core.Pair;
@@ -60,6 +61,7 @@ public sealed class BridgeServer : IAsyncDisposable
     private readonly QuotaWatch _quota;
     private readonly Courier? _courier;
     private readonly ModelSwitch? _models;
+    private readonly RepoJournal _journal;
     private readonly HttpListener _listener = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
@@ -86,6 +88,7 @@ public sealed class BridgeServer : IAsyncDisposable
         QuotaWatch quota,
         Courier? courier = null,
         ModelSwitch? models = null,
+        RepoJournal? journal = null,
         int port = 0)
     {
         _host = host;
@@ -94,6 +97,7 @@ public sealed class BridgeServer : IAsyncDisposable
         _quota = quota;
         _courier = courier;
         _models = models;
+        _journal = journal ?? new RepoJournal(host.Paths);
 
         var previous = port == 0 ? Previous(host.Paths) : null;
 
@@ -223,6 +227,24 @@ public sealed class BridgeServer : IAsyncDisposable
 
         switch (path, request.HttpMethod)
         {
+            case ("/journal", "GET"):
+                await WriteAsync(context, 200, new
+                {
+                    unpushed = _journal.Unpushed(),
+                    queue = _journal.Queue(),
+                });
+                return;
+
+            case ("/journal", "POST"):
+            {
+                var drained = _journal.Drain();
+                await WriteAsync(context, 200, new
+                {
+                    outcome = drained.Outcome.ToString(), said = drained.Said, unpushed = drained.Unpushed,
+                });
+                return;
+            }
+
             case ("/state", "GET"):
                 await WriteAsync(context, 200, State());
                 return;
@@ -329,6 +351,12 @@ public sealed class BridgeServer : IAsyncDisposable
 
                 var to = Enum.TryParse<ChairKind>(body.Chair, true, out var target) ? target : ChairKind.Worker;
 
+                // An empty chair is seated here rather than refused. A mission is the first step of
+                // a cycle, and refusing the first step because nobody had sat down yet makes the
+                // bridge usable only after the launcher has run — which is exactly backwards for a
+                // headless run, a restarted tool, or a chair the operator opened by hand.
+                _ = _host.ChairFor(to).Current ?? _host.Seat(to);
+
                 Turn turn;
                 try
                 {
@@ -434,11 +462,24 @@ public sealed class BridgeServer : IAsyncDisposable
                     return;
                 }
 
+                // ⚠️ The journal runs before the verdict is delivered, and the order is not
+                // arbitrary. The worker reads the verdict and starts the next turn immediately;
+                // committing after that would be committing a tree the next turn is already
+                // changing, and the cycle's commit would carry work from two cycles.
+                var recorded = _journal.Record(_engine.DossierFor(body.TurnId)!, verdict);
+
                 var text = PairEngine.RenderForTheWorker(verdict);
                 var delivered = _courier?.Send(ChairKind.Supervisor, ChairKind.Worker, text).Delivered ?? false;
 
-                await WriteAsync(context, 200, new VerdictResponse(
-                    verdict.Outcome.ToString(), verdict.AgainstTheGate, delivered, text));
+                await WriteAsync(context, 200, new
+                {
+                    outcome = verdict.Outcome.ToString(),
+                    againstTheGate = verdict.AgainstTheGate,
+                    delivered,
+                    text,
+                    journal = new { outcome = recorded.Outcome.ToString(), commit = recorded.Commit, said = recorded.Said, unpushed = recorded.Unpushed },
+                });
+
                 return;
             }
 
@@ -513,6 +554,7 @@ public sealed class BridgeServer : IAsyncDisposable
             parkedUntil = park?.Until.ToLocalTime().ToString("f"),
             parkedKind = park?.Kind.ToString(),
             rotating = _host.RotationInFlight?.Chair.ToString(),
+            unpushed = _journal.Unpushed(),
             chairs = ((ChairKind[])[ChairKind.Supervisor, ChairKind.Worker]).Select(kind =>
             {
                 var seat = _host.ChairFor(kind);

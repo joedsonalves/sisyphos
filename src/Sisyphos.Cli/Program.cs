@@ -64,7 +64,7 @@ internal static class Program
             "answered" => RecordAnswer(paths, args),
             "brain" => Brain(paths, args),
             "gate" => Gate(paths, args),
-            "serve" => Serve(paths, args),
+            "serve" => Serve(host, paths, args),
             "brief" => Talk(paths, "GET", "brief?chair=" + (Argument(args, "--chair") ?? "worker"), null),
             "mission" => Talk(paths, "POST", "mission", new
             {
@@ -74,6 +74,7 @@ internal static class Program
             "turn" => CloseTurn(paths, args),
             "verdict" => GiveVerdict(paths, args),
             "quota" => Quota(paths, args),
+            "journal" => Talk(paths, args.Contains("--push") ? "POST" : "GET", "journal", null),
             "watch" => Watch.Run(paths, TimeSpan.FromSeconds(
                 int.TryParse(Argument(args, "--every"), out var seconds) && seconds > 0 ? seconds : 2)),
             "triage" => Talk(paths, "GET", "triage" + (Argument(args, "--turn") is { } t ? "?turn=" + t : string.Empty), null),
@@ -342,9 +343,15 @@ internal static class Program
     }
 
     /// <summary>Runs the bridge in this process until Ctrl+C. The window will do this later.</summary>
-    private static int Serve(SisyphosPaths paths, string[] args)
+    /// <remarks>
+    /// ⚠️ Takes the host rather than building one. There used to be two — one in Main for every
+    /// command, one here — over the same folder, and the second quietly swallowed what the first
+    /// had done: the notice that <c>.sisyphos/</c> had just been added to .gitignore never printed,
+    /// because by the time the second host looked it was already ignored. Two objects owning one
+    /// folder's state is the shape of that whole class of bug.
+    /// </remarks>
+    private static int Serve(SisyphosHost host, SisyphosPaths paths, string[] args)
     {
-        var host = new SisyphosHost(paths, memory: new FileChairMemory(paths));
         var ladder = new TriageLadder(paths);
         var engine = new PairEngine(host, new MachineGate(paths), new RepoFacts(paths), ladder);
         var quota = new QuotaWatch(paths);
@@ -362,9 +369,14 @@ internal static class Program
             }
         }
 
-        var bridge = new BridgeServer(host, engine, new Interview(paths), quota, courier, models);
+        var bridge = new BridgeServer(host, engine, new Interview(paths), quota, courier, models, new RepoJournal(paths));
         bridge.Logged += Console.WriteLine;
         bridge.Start();
+
+        if (host.KeptOutOfHistory is { } protectedNow)
+        {
+            Console.WriteLine($"!  {protectedNow}");
+        }
 
         Console.WriteLine($"endpoint  {bridge.Endpoint}");
         Console.WriteLine($"token     {bridge.Token[..8]}… (whole value in {paths.BridgeHandshakeFile})");
@@ -808,6 +820,7 @@ internal static class Program
               verdict --turn <id> --accept|--return
                      --why <s> [--next <s>]                     judges a turn, and delivers it
               quota  [--phrase "<what you were told>"]          parks the pair, or says if it is parked
+              journal [--push]                                  what has not left this machine yet
               watch  [--every <seconds>]                        live: who is working, on which model
               triage [--turn <id>]                              the floor for a turn, and why
               model  --chair <c> --to <model>                   asks that chair to switch model
