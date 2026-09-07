@@ -44,14 +44,53 @@ public sealed record CeilingCheck(bool Reached, ContextReading Reading, int Ceil
 /// it does not fire. Guessing would rotate a chair on its first turn and throw away a session that
 /// had done nothing wrong, every time, for ever. A tool that cannot measure says so.
 /// </remarks>
-public sealed class CeilingWatch(SisyphosHost host, Ceilings? ceilings = null, string? home = null)
+public sealed class CeilingWatch(SisyphosHost host, Ceilings? ceilings = null)
 {
     public Ceilings Ceilings { get; } = ceilings ?? Ceilings.Default;
+
+    private readonly SessionTrail _trail = new(host.Paths, host.Clock);
+
+    /// <summary>What the tool knows about which transcript belongs to which chair.</summary>
+    public SessionTrail Trail => _trail;
+
+    /// <summary>The project being watched. The transcript folder is derived from it.</summary>
+    public string ProjectRoot => host.Paths.RepositoryRoot;
+
+    /// <summary>
+    /// Tries to tie this chair's session to its transcript, if it has not been tied yet.
+    /// </summary>
+    /// <remarks>
+    /// Called on a timer rather than at launch, because a session has no transcript until it has
+    /// spoken. Cheap: a directory listing when there is nothing to learn, and nothing at all once
+    /// the tie exists.
+    /// </remarks>
+    public Trail? Learn(ChairKind chair, string? home = null)
+    {
+        if (host.ChairFor(chair).Current is not { } session)
+        {
+            return null;
+        }
+
+        return _trail.TranscriptFor(chair, session.Id) is not null
+            ? null
+            : _trail.Learn(chair, session, home);
+    }
 
     public CeilingCheck Check(ChairKind chair)
     {
         var ceiling = Ceilings.For(chair);
-        var reading = ContextMeter.ReadNewest(host.Paths.RepositoryRoot, home, host.Clock);
+
+        // ⚠️ This chair's transcript, tied when its window opened — never "the newest one". With
+        // two chairs on one project the newest file belongs to whichever spoke last, so reading it
+        // would let the worker's ceiling be measured against the supervisor's window, and a rotation
+        // on that reading replaces the chair that was fine while the full one keeps running.
+        var transcript = host.ChairFor(chair).Current is { } session
+            ? _trail.TranscriptFor(chair, session.Id)
+            : null;
+
+        var reading = transcript is null
+            ? ContextReading.None
+            : ContextMeter.Read(transcript, host.Clock);
 
         if (!reading.Measured)
         {
@@ -59,8 +98,11 @@ public sealed class CeilingWatch(SisyphosHost host, Ceilings? ceilings = null, s
                 false,
                 reading,
                 ceiling,
-                "No transcript could be read, so the window is unknown and the ceiling does not fire. " +
-                "That is deliberate: guessing here would rotate a chair that had done nothing wrong.");
+                transcript is null
+                    ? $"No transcript is tied to this {chair} session yet, so its window is unknown and " +
+                      "the ceiling does not fire. Guessing here would rotate a chair that had done nothing wrong."
+                    : "The transcript could not be read this second, so the ceiling does not fire. It " +
+                      "is being written to while it is read, which is ordinary.");
         }
 
         if (reading.Window < ceiling)

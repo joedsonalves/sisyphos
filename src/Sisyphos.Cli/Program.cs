@@ -9,6 +9,7 @@ using Sisyphos.Core.Delegation;
 using Sisyphos.Core.Gate;
 using Sisyphos.Core.Git;
 using Sisyphos.Core.Hand;
+using Sisyphos.Core.Handoff;
 using Sisyphos.Core.Identity;
 using Sisyphos.Core.Reflexive;
 using Sisyphos.Core.Skills;
@@ -82,6 +83,13 @@ internal static class Program
             "quota" => Quota(paths, args),
             "journal" => Talk(paths, args.Contains("--push") ? "POST" : "GET", "journal", null),
             "wires" => Talk(paths, "GET", "wires?chair=" + (Argument(args, "--chair") ?? "worker"), null),
+            "ceiling" => Talk(paths, "GET", "ceiling?chair=" + (Argument(args, "--chair") ?? Environment.GetEnvironmentVariable("SISYPHOS_CHAIR") ?? "worker"), null),
+            "handoff" => Talk(paths, "POST", "handoff", new
+            {
+                chair = Argument(args, "--chair") ?? Environment.GetEnvironmentVariable("SISYPHOS_CHAIR") ?? "worker",
+                text = Argument(args, "--note") ?? string.Empty,
+            }),
+            "rotate" => Talk(paths, "POST", "rotate?chair=" + (Argument(args, "--chair") ?? "worker"), null),
             "buttons" => Talk(paths, "GET", "buttons", null),
             "hand" => Hand(paths, args),
             "skill" => SkillVerb(paths, args),
@@ -386,6 +394,7 @@ internal static class Program
         // The chairs are picked up as they are: a bridge that started after them still knows which
         // window belongs to whom, because the chair's name is on disk and the window is on screen.
         var launcher = new PairLauncher(host, new WindowsChairWindows(), new ChairLaunchPlanner(paths));
+
         foreach (var kind in (ChairKind[])[ChairKind.Supervisor, ChairKind.Worker])
         {
             if (host.Resume(kind) is not null)
@@ -395,8 +404,11 @@ internal static class Program
         }
 
         var watch = new PairWatch(host, new RepoFacts(paths));
+        var ceiling = new CeilingWatch(host);
+        var rotation = new ChairRotation(host, ceiling, launcher, courier, engine, new RepoFacts(paths), paths);
         var bridge = new BridgeServer(
-            host, engine, new Interview(paths), quota, courier, models, new RepoJournal(paths), watch, new ButtonBoard(paths));
+            host, engine, new Interview(paths), quota, courier, models, new RepoJournal(paths), watch,
+            new ButtonBoard(paths), rotation, ceiling);
 
         // ⚠️ This is the link that closes the cycle, and it was missing until the very end: the
         // engine raised DossierReady and nothing listened, so the supervisor was never woken by
@@ -480,6 +492,42 @@ internal static class Program
             e.Cancel = true;
             stop.Set();
         };
+
+        // ⚠️ The rotation ticks slower than the sweep, and on purpose. Reading a transcript is
+        // cheap but not free, and a chair's window does not fill in a minute — checking every
+        // thirty seconds would spend the night re-reading a file to learn nothing. A full window
+        // waited on for two extra minutes costs two minutes; a rotation that never fires costs the
+        // rest of the night.
+        using var rotating = new Timer(
+            _ =>
+            {
+                foreach (var chair in (ChairKind[])[ChairKind.Worker, ChairKind.Supervisor])
+                {
+                    try
+                    {
+                        // The tie between a chair and its transcript is learned here rather than at
+                        // launch, because a session has no transcript until it has spoken. Cheap
+                        // when there is nothing to learn, and nothing at all once it is known.
+                        ceiling.Learn(chair);
+
+                        var stepped = rotation.Step(chair);
+
+                        // NotYet is the ordinary answer and would fill the screen. Everything else
+                        // is the chair changing hands, which the operator wants to see happen.
+                        if (stepped.Outcome is not RotationOutcome.NotYet)
+                        {
+                            Console.WriteLine($"[rotation] {chair}: {stepped.Says}");
+                        }
+                    }
+                    catch (Exception e) when (e is IOException or InvalidOperationException)
+                    {
+                        Console.Error.WriteLine($"rotation: {e.Message}");
+                    }
+                }
+            },
+            null,
+            TimeSpan.FromMinutes(2),
+            TimeSpan.FromMinutes(2));
 
         // The sweep is the cheap half of the second rule: it runs for ever, costs nothing, and only
         // speaks when a wire is touched for the first time in a turn.
@@ -1154,6 +1202,9 @@ internal static class Program
               quota  [--phrase "<what you were told>"]          parks the pair, or says if it is parked
               journal [--push]                                  what has not left this machine yet
               wires  [--chair <c>]                              what the tool is seeing right now
+              ceiling [--chair <c>]                             how full my context window is
+              handoff --note "<what I know and never wrote>"    what my successor reads
+              rotate [--chair <c>]                              moves a rotation along by hand
               button --title <s> --command <s>                  asks for a command I cannot run
               button --click <id>                               the operator runs one
               buttons                                           what has been asked for, and the policy

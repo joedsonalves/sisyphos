@@ -117,12 +117,14 @@ public sealed class HandoffTests
     // ---- the ceiling ------------------------------------------------------------------------
 
     [Fact]
-    public void With_no_reading_the_ceiling_does_not_fire()
+    public void With_no_transcript_tied_to_it_the_ceiling_does_not_fire()
     {
         // ⚠️ Not "assume full", not "assume empty". Guessing would rotate a chair on its first turn
         // and throw away a session that had done nothing wrong, every time, for ever.
         using var space = TestWorkspace.Create();
-        var check = new CeilingWatch(space.Host, home: Path.Combine(space.Root, "nowhere")).Check(ChairKind.Worker);
+        space.Host.Seat(ChairKind.Worker);
+
+        var check = new CeilingWatch(space.Host).Check(ChairKind.Worker);
 
         Assert.False(check.Reached);
         Assert.False(check.Reading.Measured);
@@ -133,21 +135,73 @@ public sealed class HandoffTests
     public void A_full_window_reaches_the_ceiling_and_a_half_full_one_does_not()
     {
         using var space = TestWorkspace.Create();
+        var session = space.Host.Seat(ChairKind.Worker);
+        var watch = new CeilingWatch(space.Host);
         var home = Path.Combine(space.Root, "home");
-        var folder = ContextMeter.FolderFor(space.Host.Paths.RepositoryRoot, home);
 
-        Transcript(folder, """{"input_tokens":10,"cache_read_input_tokens":100000}""");
-        var half = new CeilingWatch(space.Host, home: home).Check(ChairKind.Worker);
+        Tie(watch, session, home, "{\"input_tokens\":10,\"cache_read_input_tokens\":100000}");
+        Assert.False(watch.Check(ChairKind.Worker).Reached);
+        Assert.InRange(watch.Check(ChairKind.Worker).Fullness, 0.39, 0.41);
 
-        Assert.False(half.Reached);
-        Assert.InRange(half.Fullness, 0.39, 0.41);
+        Tie(watch, session, home, "{\"input_tokens\":10,\"cache_read_input_tokens\":260000}");
+        var reached = watch.Check(ChairKind.Worker);
 
-        Transcript(folder, """{"input_tokens":10,"cache_read_input_tokens":260000}""");
-        var full = new CeilingWatch(space.Host, home: home).Check(ChairKind.Worker);
-
-        Assert.True(full.Reached);
-        Assert.Contains("collect the note first", full.Says, StringComparison.Ordinal);
+        Assert.True(reached.Reached);
+        Assert.Contains("collect the note first", reached.Says, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void The_ceiling_reads_this_chairs_transcript_and_not_the_newest_one()
+    {
+        // ⚠️ The bug this exists to stop: with two chairs on one project, "the newest transcript"
+        // belongs to whichever spoke last. Measuring the worker against the supervisor's window
+        // rotates the chair that was fine and leaves the full one running.
+        using var space = TestWorkspace.Create();
+        var worker = space.Host.Seat(ChairKind.Worker);
+        var watch = new CeilingWatch(space.Host);
+        var home = Path.Combine(space.Root, "home");
+
+        Tie(watch, worker, home, "{\"input_tokens\":10,\"cache_read_input_tokens\":1000}");
+
+        // The supervisor then says something long, and its transcript becomes the newest file.
+        Transcript(ContextMeter.FolderFor(space.Host.Paths.RepositoryRoot, home), "{\"input_tokens\":10,\"cache_read_input_tokens\":900000}");
+
+        var check = watch.Check(ChairKind.Worker);
+
+        Assert.False(check.Reached);
+        Assert.Equal(1010, check.Reading.Window);
+    }
+
+    [Fact]
+    public void A_tie_from_a_previous_session_is_no_tie_at_all()
+    {
+        // Otherwise a successor would be measured against the window of the session it replaced,
+        // look full the second it opened, and rotate again immediately.
+        using var space = TestWorkspace.Create();
+        var first = space.Host.Seat(ChairKind.Worker);
+        var watch = new CeilingWatch(space.Host);
+
+        Tie(watch, first, Path.Combine(space.Root, "home"), "{\"input_tokens\":10,\"cache_read_input_tokens\":900000}");
+        Assert.True(watch.Check(ChairKind.Worker).Reached);
+
+        var rotation = space.Host.BeginRotation(ChairKind.Worker, "ceiling");
+        space.Host.CompleteRotation(rotation.Id);
+
+        Assert.False(watch.Check(ChairKind.Worker).Reached);
+    }
+
+    /// <summary>Ties a chair to a transcript the way opening its window does.</summary>
+    /// <remarks>
+    /// Through the trail's own Learn, with the before-list it would really have been given, rather
+    /// than by writing the tie file directly — a fixture that writes the answer tests nothing about
+    /// how the answer is reached.
+    /// </remarks>
+    private static void Tie(CeilingWatch watch, Session session, string home, string usage)
+    {
+        Transcript(ContextMeter.FolderFor(watch.ProjectRoot, home), usage);
+        watch.Trail.Learn(session.Chair, session, home);
+    }
+
 
     [Fact]
     public void The_supervisor_hands_over_earlier_than_the_worker()

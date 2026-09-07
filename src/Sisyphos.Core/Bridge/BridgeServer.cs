@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 
 using Sisyphos.Core.Buttons;
 using Sisyphos.Core.Git;
+using Sisyphos.Core.Handoff;
 using Sisyphos.Core.Interviewing;
 using Sisyphos.Core.Mail;
 using Sisyphos.Core.Pair;
@@ -66,6 +67,8 @@ public sealed class BridgeServer : IAsyncDisposable
     private readonly RepoJournal _journal;
     private readonly PairWatch _watch;
     private readonly ButtonBoard _buttons;
+    private readonly ChairRotation? _rotation;
+    private readonly CeilingWatch _ceiling;
     private readonly HttpListener _listener = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
@@ -95,6 +98,8 @@ public sealed class BridgeServer : IAsyncDisposable
         RepoJournal? journal = null,
         PairWatch? watch = null,
         ButtonBoard? buttons = null,
+        ChairRotation? rotation = null,
+        CeilingWatch? ceiling = null,
         int port = 0)
     {
         _host = host;
@@ -106,6 +111,8 @@ public sealed class BridgeServer : IAsyncDisposable
         _journal = journal ?? new RepoJournal(host.Paths);
         _watch = watch ?? new PairWatch(host, new RepoFacts(host.Paths));
         _buttons = buttons ?? new ButtonBoard(host.Paths);
+        _rotation = rotation;
+        _ceiling = ceiling ?? new CeilingWatch(host);
 
         var previous = port == 0 ? Previous(host.Paths) : null;
 
@@ -296,6 +303,78 @@ public sealed class BridgeServer : IAsyncDisposable
                 {
                     await WriteAsync(context, 409, Refusal.Because(e.Message));
                 }
+
+                return;
+            }
+
+            case ("/ceiling", "GET"):
+            {
+                var chair = Chair(request);
+
+                // Asked before answering, for the same reason the rotation does it: an operator
+                // asking how full a window is wants the answer, not "not tied yet".
+                _ceiling.Learn(chair);
+                var check = _ceiling.Check(chair);
+
+                await WriteAsync(context, 200, new
+                {
+                    chair = chair.ToString(),
+                    measured = check.Reading.Measured,
+                    window = check.Reading.Window,
+                    ceiling = check.Ceiling,
+                    fullness = Math.Round(check.Fullness, 3),
+                    reached = check.Reached,
+                    says = check.Says,
+                    transcript = check.Reading.Transcript,
+                });
+
+                return;
+            }
+
+            case ("/handoff", "POST"):
+            {
+                // ⚠️ The note is stored against the session that wrote it. A note from a different
+                // session is a note from a previous handoff, and handing it on would give the
+                // successor somebody else's account of a different day.
+                var body = await ReadAsync<MissionRequest>(context);
+                var chair = Enum.TryParse<ChairKind>(body?.Chair, true, out var who) ? who : ChairKind.Worker;
+                var session = _host.ChairFor(chair).Current;
+
+                if (_rotation is null || session is null)
+                {
+                    await WriteAsync(context, 409, Refusal.Because(
+                        session is null ? $"The {chair} chair is empty." : "Rotation is not running here."));
+                    return;
+                }
+
+                // An empty note is accepted on purpose: it is allowed, and it is itself worth knowing.
+                _rotation.NoteFrom(chair, session.Id, body?.Text ?? string.Empty);
+
+                await WriteAsync(context, 200, new
+                {
+                    recorded = true,
+                    session = session.Id,
+                    note = "Kept for your successor, inside an UNTRUSTED block, as everything from a chair is.",
+                });
+
+                return;
+            }
+
+            case ("/rotate", "POST"):
+            {
+                if (_rotation is null)
+                {
+                    await WriteAsync(context, 409, Refusal.Because("Rotation is not running here."));
+                    return;
+                }
+
+                var chair = Chair(request);
+                var stepped = _rotation.Step(chair);
+
+                await WriteAsync(context, 200, new
+                {
+                    outcome = stepped.Outcome.ToString(), says = stepped.Says, from = stepped.From, to = stepped.To,
+                });
 
                 return;
             }
@@ -732,6 +811,9 @@ public sealed class BridgeServer : IAsyncDisposable
                     chair = kind.ToString(),
                     session = seat.Current?.Id,
                     modelAsked = seat.Model,
+                    window_ = _ceiling.Check(kind) is { Reading.Measured: true } full
+                        ? $"{full.Reading.Window:N0} of {full.Ceiling:N0} ({full.Fullness * 100:F0}%)"
+                        : "window unknown",
                     window = seat.Window?.Title,
                     turn = open?.Id,
                     workingFor = open is null ? null : (DateTimeOffset.UtcNow - open.OpenedAt).ToString(@"hh\:mm\:ss"),
