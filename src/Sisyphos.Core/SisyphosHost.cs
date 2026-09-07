@@ -58,6 +58,17 @@ public sealed class SisyphosHost
     public string? KeptOutOfHistory { get; }
 
     /// <summary>
+    /// The clock this host stamps everything with.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Exposed so that nothing else has to be handed a second one. A watch given its own clock
+    /// while the host kept another produced a turn that had "run 575 minutes" thirty milliseconds
+    /// after it opened — every duration in the product is a subtraction between two stamps, and two
+    /// clocks make every one of those subtractions meaningless in a way that looks like data.
+    /// </remarks>
+    public TimeProvider Clock => _clock;
+
+    /// <summary>
     /// Makes sure <c>.sisyphos/</c> can never be committed by the project it is sitting in.
     /// </summary>
     /// <remarks>

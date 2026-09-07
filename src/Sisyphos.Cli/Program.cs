@@ -9,6 +9,7 @@ using Sisyphos.Core.Gate;
 using Sisyphos.Core.Git;
 using Sisyphos.Core.Interviewing;
 using Sisyphos.Core.Quota;
+using Sisyphos.Core.Watch;
 using Sisyphos.Core.Triage;
 using Sisyphos.Core.Machine;
 using Sisyphos.Core.Launch;
@@ -75,6 +76,12 @@ internal static class Program
             "verdict" => GiveVerdict(paths, args),
             "quota" => Quota(paths, args),
             "journal" => Talk(paths, args.Contains("--push") ? "POST" : "GET", "journal", null),
+            "wires" => Talk(paths, "GET", "wires?chair=" + (Argument(args, "--chair") ?? "worker"), null),
+            "ran" => Talk(paths, "POST", "command", new
+            {
+                chair = Argument(args, "--chair") ?? Environment.GetEnvironmentVariable("SISYPHOS_CHAIR") ?? "worker",
+                text = Argument(args, "--text") ?? string.Empty,
+            }),
             "watch" => Watch.Run(paths, TimeSpan.FromSeconds(
                 int.TryParse(Argument(args, "--every"), out var seconds) && seconds > 0 ? seconds : 2)),
             "triage" => Talk(paths, "GET", "triage" + (Argument(args, "--turn") is { } t ? "?turn=" + t : string.Empty), null),
@@ -369,7 +376,18 @@ internal static class Program
             }
         }
 
-        var bridge = new BridgeServer(host, engine, new Interview(paths), quota, courier, models, new RepoJournal(paths));
+        var watch = new PairWatch(host, new RepoFacts(paths));
+        var bridge = new BridgeServer(host, engine, new Interview(paths), quota, courier, models, new RepoJournal(paths), watch);
+
+        // ⚠️ A wire reaches the supervisor as a measured fact and does not stop the worker. The
+        // delivery is the same courier as everything else, so a wire that fires while the operator
+        // is typing waits for the same gap a verdict would.
+        watch.Tripped += (chair, hit) =>
+        {
+            var text = PairWatch.Render(chair, hit);
+            Console.WriteLine(text);
+            courier.Send(chair, ChairKind.Supervisor, text, LetterKind.FromTool);
+        };
         bridge.Logged += Console.WriteLine;
         bridge.Start();
 
@@ -396,6 +414,29 @@ internal static class Program
             e.Cancel = true;
             stop.Set();
         };
+
+        // The sweep is the cheap half of the second rule: it runs for ever, costs nothing, and only
+        // speaks when a wire is touched for the first time in a turn.
+        using var sweeping = new Timer(
+            _ =>
+            {
+                foreach (var chair in (ChairKind[])[ChairKind.Supervisor, ChairKind.Worker])
+                {
+                    try
+                    {
+                        watch.Sweep(chair);
+                    }
+                    catch (Exception e) when (e is IOException or InvalidOperationException)
+                    {
+                        // A sweep that throws must never take the bridge with it: the loop can
+                        // survive a blind minute, and it cannot survive a dead endpoint.
+                        Console.Error.WriteLine($"sweep: {e.Message}");
+                    }
+                }
+            },
+            null,
+            TimeSpan.FromSeconds(30),
+            TimeSpan.FromSeconds(30));
 
         stop.Wait();
         bridge.DisposeAsync().AsTask().GetAwaiter().GetResult();
@@ -821,6 +862,8 @@ internal static class Program
                      --why <s> [--next <s>]                     judges a turn, and delivers it
               quota  [--phrase "<what you were told>"]          parks the pair, or says if it is parked
               journal [--push]                                  what has not left this machine yet
+              wires  [--chair <c>]                              what the tool is seeing right now
+              ran    --text "<command line>"                    tells the watch what I just ran
               watch  [--every <seconds>]                        live: who is working, on which model
               triage [--turn <id>]                              the floor for a turn, and why
               model  --chair <c> --to <model>                   asks that chair to switch model

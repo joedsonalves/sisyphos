@@ -11,6 +11,7 @@ using Sisyphos.Core.Mail;
 using Sisyphos.Core.Pair;
 using Sisyphos.Core.Quota;
 using Sisyphos.Core.Triage;
+using Sisyphos.Core.Watch;
 using Sisyphos.Core.Workspace;
 
 namespace Sisyphos.Core.Bridge;
@@ -62,6 +63,7 @@ public sealed class BridgeServer : IAsyncDisposable
     private readonly Courier? _courier;
     private readonly ModelSwitch? _models;
     private readonly RepoJournal _journal;
+    private readonly PairWatch _watch;
     private readonly HttpListener _listener = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
@@ -89,6 +91,7 @@ public sealed class BridgeServer : IAsyncDisposable
         Courier? courier = null,
         ModelSwitch? models = null,
         RepoJournal? journal = null,
+        PairWatch? watch = null,
         int port = 0)
     {
         _host = host;
@@ -98,6 +101,7 @@ public sealed class BridgeServer : IAsyncDisposable
         _courier = courier;
         _models = models;
         _journal = journal ?? new RepoJournal(host.Paths);
+        _watch = watch ?? new PairWatch(host, new RepoFacts(host.Paths));
 
         var previous = port == 0 ? Previous(host.Paths) : null;
 
@@ -227,6 +231,52 @@ public sealed class BridgeServer : IAsyncDisposable
 
         switch (path, request.HttpMethod)
         {
+            case ("/wires", "GET"):
+            {
+                var chair = Chair(request);
+                var state = _watch.Look(chair);
+
+                await WriteAsync(context, 200, new
+                {
+                    chair = chair.ToString(),
+                    openFor = state.OpenFor.ToString(@"hh\:mm\:ss"),
+                    quietFor = state.QuietFor.ToString(@"hh\:mm\:ss"),
+                    gateBrokenFor = state.GateBrokenFor?.ToString(@"hh\:mm\:ss"),
+                    medianTurn = state.MedianTurn?.ToString(@"hh\:mm\:ss"),
+                    missionMentioned = state.MissionMentioned,
+                    tripped = Tripwires.Check(state).Select(h => new { h.Wire, h.Says, h.Urgent }),
+                });
+
+                return;
+            }
+
+            case ("/command", "POST"):
+            {
+                // What a chair reports having run. Recorded rather than executed: this is the wire's
+                // eyes, not a way to run anything through the bridge.
+                var body = await ReadAsync<MissionRequest>(context);
+                if (body is null || string.IsNullOrWhiteSpace(body.Text))
+                {
+                    await WriteAsync(context, 400, Refusal.Because("Send the command line in `text`."));
+                    return;
+                }
+
+                var chair = Enum.TryParse<ChairKind>(body.Chair, true, out var who) ? who : ChairKind.Worker;
+                _watch.CommandRun(chair, body.Text);
+
+                var forbidden = RepoJournal.WhatI4Forbids(body.Text);
+                await WriteAsync(context, 200, new
+                {
+                    recorded = true,
+                    forbiddenByI4 = forbidden,
+                    note = forbidden is null
+                        ? "Recorded."
+                        : $"Recorded, and it is what clause I4 forbids ({forbidden}). The supervisor is being told.",
+                });
+
+                return;
+            }
+
             case ("/journal", "GET"):
                 await WriteAsync(context, 200, new
                 {
@@ -368,6 +418,11 @@ public sealed class BridgeServer : IAsyncDisposable
                     return;
                 }
 
+                // The watch is told what the mission named, which is what the drift wire compares
+                // against. It also clears the wires from the previous turn: the same silence in two
+                // consecutive turns is two events, not one.
+                _watch.MissionGiven(to, body.Text);
+
                 var from = to is ChairKind.Worker ? ChairKind.Supervisor : ChairKind.Worker;
                 var delivered = _courier?.Send(from, to, body.Text).Delivered ?? false;
 
@@ -411,6 +466,7 @@ public sealed class BridgeServer : IAsyncDisposable
 
                 var envelope = TurnEnvelope.From(body.Did, body.Why, body.Files, body.Claims, body.Unsure, body.Next);
                 var dossier = _engine.CloseTurn(open.Id, envelope);
+                _watch.GateReading(dossier.Gate.MeasuredAnything && dossier.Gate.Passed);
 
                 await WriteAsync(context, 200, new CloseTurnResponse(
                     dossier.Turn.Id,
