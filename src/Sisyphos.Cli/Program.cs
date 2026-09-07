@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 
 using Sisyphos.Core.Brain;
+using Sisyphos.Core.Buttons;
 using Sisyphos.Core.Bridge;
 using Sisyphos.Core.Delegation;
 using Sisyphos.Core.Gate;
@@ -77,6 +78,15 @@ internal static class Program
             "quota" => Quota(paths, args),
             "journal" => Talk(paths, args.Contains("--push") ? "POST" : "GET", "journal", null),
             "wires" => Talk(paths, "GET", "wires?chair=" + (Argument(args, "--chair") ?? "worker"), null),
+            "buttons" => Talk(paths, "GET", "buttons", null),
+            "button" => Argument(args, "--click") is { } clicked
+                ? Talk(paths, "POST", "button/invoke", new { id = clicked })
+                : Talk(paths, "POST", "button", new
+                {
+                    title = Argument(args, "--title") ?? string.Empty,
+                    command = Argument(args, "--command") ?? string.Empty,
+                    chair = Argument(args, "--chair") ?? Environment.GetEnvironmentVariable("SISYPHOS_CHAIR") ?? "worker",
+                }),
             "ran" => Talk(paths, "POST", "command", new
             {
                 chair = Argument(args, "--chair") ?? Environment.GetEnvironmentVariable("SISYPHOS_CHAIR") ?? "worker",
@@ -377,7 +387,8 @@ internal static class Program
         }
 
         var watch = new PairWatch(host, new RepoFacts(paths));
-        var bridge = new BridgeServer(host, engine, new Interview(paths), quota, courier, models, new RepoJournal(paths), watch);
+        var bridge = new BridgeServer(
+            host, engine, new Interview(paths), quota, courier, models, new RepoJournal(paths), watch, new ButtonBoard(paths));
 
         // ⚠️ A wire reaches the supervisor as a measured fact and does not stop the worker. The
         // delivery is the same courier as everything else, so a wire that fires while the operator
@@ -863,6 +874,9 @@ internal static class Program
               quota  [--phrase "<what you were told>"]          parks the pair, or says if it is parked
               journal [--push]                                  what has not left this machine yet
               wires  [--chair <c>]                              what the tool is seeing right now
+              button --title <s> --command <s>                  asks for a command I cannot run
+              button --click <id>                               the operator runs one
+              buttons                                           what has been asked for, and the policy
               ran    --text "<command line>"                    tells the watch what I just ran
               watch  [--every <seconds>]                        live: who is working, on which model
               triage [--turn <id>]                              the floor for a turn, and why

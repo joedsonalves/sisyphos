@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+using Sisyphos.Core.Buttons;
 using Sisyphos.Core.Git;
 using Sisyphos.Core.Interviewing;
 using Sisyphos.Core.Mail;
@@ -64,6 +65,7 @@ public sealed class BridgeServer : IAsyncDisposable
     private readonly ModelSwitch? _models;
     private readonly RepoJournal _journal;
     private readonly PairWatch _watch;
+    private readonly ButtonBoard _buttons;
     private readonly HttpListener _listener = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
@@ -92,6 +94,7 @@ public sealed class BridgeServer : IAsyncDisposable
         ModelSwitch? models = null,
         RepoJournal? journal = null,
         PairWatch? watch = null,
+        ButtonBoard? buttons = null,
         int port = 0)
     {
         _host = host;
@@ -102,6 +105,7 @@ public sealed class BridgeServer : IAsyncDisposable
         _models = models;
         _journal = journal ?? new RepoJournal(host.Paths);
         _watch = watch ?? new PairWatch(host, new RepoFacts(host.Paths));
+        _buttons = buttons ?? new ButtonBoard(host.Paths);
 
         var previous = port == 0 ? Previous(host.Paths) : null;
 
@@ -231,6 +235,71 @@ public sealed class BridgeServer : IAsyncDisposable
 
         switch (path, request.HttpMethod)
         {
+            case ("/buttons", "GET"):
+                await WriteAsync(context, 200, new
+                {
+                    allowlist = ButtonAllowlist.Load(_host.Paths).Why,
+                    buttons = _buttons.All().Select(b => new
+                    {
+                        b.Id, b.Title, b.Command, askedBy = b.AskedBy.ToString(), state = b.State.ToString(), b.Why, b.Output,
+                    }),
+                });
+                return;
+
+            case ("/button", "POST"):
+            {
+                var body = await ReadAsync<ButtonRequest>(context);
+                if (body is null || string.IsNullOrWhiteSpace(body.Command) || string.IsNullOrWhiteSpace(body.Title))
+                {
+                    await WriteAsync(context, 400, Refusal.Because(
+                        "A button needs `title` (what it is for, in your words) and `command`."));
+                    return;
+                }
+
+                var chair = Enum.TryParse<ChairKind>(body.Chair, true, out var who) ? who : ChairKind.Worker;
+                var asked = _buttons.Ask(chair, body.Title, body.Command);
+
+                // Tried immediately against the policy: an allowed command should not wait for a
+                // human who is asleep, and a refused one should say so now rather than at dawn.
+                var allowlist = ButtonAllowlist.Load(_host.Paths);
+                var after = _buttons.Invoke(asked.Id, allowlist);
+
+                await WriteAsync(context, 200, new
+                {
+                    id = after.Id,
+                    state = after.State.ToString(),
+                    why = after.Why,
+                    output = after.Output,
+                    waitingForAClick = after.State is ButtonState.Waiting,
+                });
+
+                return;
+            }
+
+            case ("/button/invoke", "POST"):
+            {
+                // ⚠️ The operator's click, and the one path that does not consult the allowlist —
+                // because consulting a policy about whether a human may do something is backwards.
+                var body = await ReadAsync<ButtonRequest>(context);
+                if (body is null || string.IsNullOrWhiteSpace(body.Id))
+                {
+                    await WriteAsync(context, 400, Refusal.Because("Which button? Send `id`."));
+                    return;
+                }
+
+                try
+                {
+                    var run = _buttons.Invoke(body.Id, ButtonAllowlist.Load(_host.Paths), operatorClicked: true);
+                    await WriteAsync(context, 200, new { run.Id, state = run.State.ToString(), run.Why, run.Output });
+                }
+                catch (Exception e) when (e is KeyNotFoundException or InvalidOperationException)
+                {
+                    await WriteAsync(context, 409, Refusal.Because(e.Message));
+                }
+
+                return;
+            }
+
             case ("/wires", "GET"):
             {
                 var chair = Chair(request);

@@ -63,6 +63,12 @@ public sealed record VerdictResponse(string Outcome, bool AgainstTheGate, bool D
 /// <param name="Session">Which session.</param>
 public sealed record AskRequest(string Question, string Why, string Anyway, string? Chair, string? Session);
 
+/// <param name="Id">Which button, when clicking an existing one.</param>
+/// <param name="Title">What it is for, in the chair's words. Displayed, never interpreted.</param>
+/// <param name="Command">The command line, exactly as asked for.</param>
+/// <param name="Chair">Who is asking.</param>
+public sealed record ButtonRequest(string? Id, string? Title, string? Command, string? Chair);
+
 /// <param name="Phrase">What the session was told when it hit the wall, verbatim.</param>
 /// <param name="Chair">Which chair hit it.</param>
 public sealed record QuotaRequest(string Phrase, string? Chair);
