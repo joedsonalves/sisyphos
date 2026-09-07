@@ -8,6 +8,7 @@ using Sisyphos.Core.Bridge;
 using Sisyphos.Core.Delegation;
 using Sisyphos.Core.Gate;
 using Sisyphos.Core.Git;
+using Sisyphos.Core.Hand;
 using Sisyphos.Core.Interviewing;
 using Sisyphos.Core.Quota;
 using Sisyphos.Core.Watch;
@@ -79,6 +80,7 @@ internal static class Program
             "journal" => Talk(paths, args.Contains("--push") ? "POST" : "GET", "journal", null),
             "wires" => Talk(paths, "GET", "wires?chair=" + (Argument(args, "--chair") ?? "worker"), null),
             "buttons" => Talk(paths, "GET", "buttons", null),
+            "hand" => Hand(paths, args),
             "button" => Argument(args, "--click") is { } clicked
                 ? Talk(paths, "POST", "button/invoke", new { id = clicked })
                 : Talk(paths, "POST", "button", new
@@ -560,6 +562,60 @@ internal static class Program
         return json;
     }
 
+    /// <summary>
+    /// The hand: clicks inside a named window, by the control's own name where it can.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ It runs in this process rather than through the bridge, and that is deliberate. Input to
+    /// an elevated window requires an elevated sender, and the CLI is what the operator elevates
+    /// when they need it — routing it through a bridge that might be running unelevated would move
+    /// the failure somewhere it cannot be seen.
+    /// </remarks>
+    private static int Hand(SisyphosPaths paths, string[] args)
+    {
+        var window = Argument(args, "--window");
+        if (string.IsNullOrWhiteSpace(window))
+        {
+            Console.Error.WriteLine("Which window? The hand only ever acts inside a named one.");
+            return 1;
+        }
+
+        var hand = new WindowsDesktopHand();
+
+        if (args.Contains("--inspect"))
+        {
+            var inside = hand.WhatIsInThere(window);
+            Console.WriteLine(inside.Count == 0
+                ? $"Nothing with a name inside '{window}' — or no window is called that."
+                : string.Join(Environment.NewLine, inside));
+
+            return inside.Count == 0 ? 2 : 0;
+        }
+
+        if (args.Contains("--never-click"))
+        {
+            Console.WriteLine(string.Join(Environment.NewLine, NeverClick.Read()));
+            return 0;
+        }
+
+        var target = new HandTarget(
+            window,
+            Argument(args, "--element"),
+            int.TryParse(Argument(args, "--x"), out var x) ? x : null,
+            int.TryParse(Argument(args, "--y"), out var y) ? y : null);
+
+        var result = new HandLog(paths).Act(hand, target);
+
+        Console.WriteLine(result.Says);
+        if (result.Before.Length > 0)
+        {
+            Console.WriteLine($"before  {result.Before}");
+            Console.WriteLine($"after   {result.After}");
+        }
+
+        return result.Clicked ? 0 : 3;
+    }
+
     private static int Gate(SisyphosPaths paths, string[] args)
     {
         var gate = new MachineGate(paths);
@@ -877,6 +933,10 @@ internal static class Program
               button --title <s> --command <s>                  asks for a command I cannot run
               button --click <id>                               the operator runs one
               buttons                                           what has been asked for, and the policy
+              hand   --window <title> --element <name>          clicks it by name, inside that window
+              hand   --window <title> --x <n> --y <n>           last resort: a point from its corner
+              hand   --window <title> --inspect                 what is in there, so nobody guesses
+              hand   --never-click                              the six things it will not touch
               ran    --text "<command line>"                    tells the watch what I just ran
               watch  [--every <seconds>]                        live: who is working, on which model
               triage [--turn <id>]                              the floor for a turn, and why

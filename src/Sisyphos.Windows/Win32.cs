@@ -12,7 +12,7 @@ namespace Sisyphos.Windows;
 /// of these stops behaving, the question is always "does the probe still pass", and it can be
 /// answered in a minute instead of by reasoning about it.
 /// </remarks>
-internal static partial class Win32
+public static partial class Win32
 {
     public const uint WM_CLOSE = 0x0010;
 
@@ -42,6 +42,25 @@ internal static partial class Win32
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool PostMessageW(nint hwnd, uint msg, nint wParam, nint lParam);
+
+    public delegate bool EnumChildWindowsProc(nint hwnd, nint param);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool EnumChildWindows(nint parent, EnumChildWindowsProc callback, nint param);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetWindowRect(nint hwnd, out RECT rect);
 
     /// <summary>Reads a window's title, or an empty string when it has none.</summary>
     public static string TitleOf(nint hwnd)

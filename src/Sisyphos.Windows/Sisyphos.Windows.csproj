@@ -19,4 +19,12 @@
     <ProjectReference Include="..\Sisyphos.Core\Sisyphos.Core.csproj" />
   </ItemGroup>
 
+  <!-- System.Drawing is banned in Core and belongs here: the hand photographs the window it is
+       about to act in, before and after, and that needs a bitmap. The ban keeps Core's suite
+       runnable with no display; it was never a ban on the assembly whose whole job is to touch one.
+       CoreStaysHeadlessTests still fails if this ever reaches Core. -->
+  <ItemGroup>
+    <PackageReference Include="System.Drawing.Common" Version="9.0.0" />
+  </ItemGroup>
+
 </Project>
