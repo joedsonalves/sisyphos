@@ -9,6 +9,9 @@ using Sisyphos.Core.Delegation;
 using Sisyphos.Core.Gate;
 using Sisyphos.Core.Git;
 using Sisyphos.Core.Hand;
+using Sisyphos.Core.Identity;
+using Sisyphos.Core.Reflexive;
+using Sisyphos.Core.Skills;
 using Sisyphos.Core.Interviewing;
 using Sisyphos.Core.Quota;
 using Sisyphos.Core.Watch;
@@ -81,6 +84,9 @@ internal static class Program
             "wires" => Talk(paths, "GET", "wires?chair=" + (Argument(args, "--chair") ?? "worker"), null),
             "buttons" => Talk(paths, "GET", "buttons", null),
             "hand" => Hand(paths, args),
+            "skill" => SkillVerb(paths, args),
+            "identity" => IdentityVerb(paths, args),
+            "self" => SelfVerb(paths, args),
             "button" => Argument(args, "--click") is { } clicked
                 ? Talk(paths, "POST", "button/invoke", new { id = clicked })
                 : Talk(paths, "POST", "button", new
@@ -616,6 +622,177 @@ internal static class Program
         return result.Clicked ? 0 : 3;
     }
 
+    private static int SkillVerb(SisyphosPaths paths, string[] args)
+    {
+        var skills = new ChairSkills(paths);
+
+        if (args.Contains("--list") || args.Length == 1)
+        {
+            foreach (var skill in skills.All())
+            {
+                Console.WriteLine($"{skill.Name,-40} {skill.State,-9} {skill.What}");
+                if (skill.Why.Length > 0)
+                {
+                    Console.WriteLine($"{string.Empty,-40} {skill.Why}");
+                }
+            }
+
+            return 0;
+        }
+
+        if (Argument(args, "--approve") is { } approve)
+        {
+            var verdict = skills.Approve(approve, new CharterStore(paths).Read().Charter);
+            Console.WriteLine(verdict.Because);
+            return verdict.Accepted ? 0 : 2;
+        }
+
+        if (Argument(args, "--remove") is { } remove)
+        {
+            skills.Remove(remove);
+            Console.WriteLine($"{remove} removed. Deleting the folder is the whole of the undo.");
+            return 0;
+        }
+
+        var name = Argument(args, "--propose");
+        var body = Argument(args, "--body") ?? (Argument(args, "--from") is { } file ? File.ReadAllText(file) : null);
+
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(body))
+        {
+            Console.Error.WriteLine("Propose with --propose <name> --body <s> (or --from <file>), --what <s> and --because <s>.");
+            return 1;
+        }
+
+        try
+        {
+            var proposed = skills.Propose(
+                Chair(args, "--chair") ?? ChairKind.Worker,
+                name,
+                Argument(args, "--what") ?? name,
+                body,
+                Argument(args, "--because") ?? string.Empty);
+
+            Console.WriteLine($"{proposed.Name} proposed. It is not installed: the supervisor approves it.");
+            return 0;
+        }
+        catch (ArgumentException e)
+        {
+            Console.Error.WriteLine(e.Message);
+            return 1;
+        }
+    }
+
+    private static int IdentityVerb(SisyphosPaths paths, string[] args)
+    {
+        var vault = new IdentityVault(paths);
+
+        if (args.Contains("--audit"))
+        {
+            Console.WriteLine(string.Join(Environment.NewLine, vault.Audit()));
+            return 0;
+        }
+
+        if (args.Contains("--list") || args.Length == 1)
+        {
+            var attached = vault.Attached();
+            Console.WriteLine(attached.Count == 0
+                ? "Nothing is attached. Absence is a no: do not invent one."
+                : string.Join(Environment.NewLine, attached));
+
+            return 0;
+        }
+
+        // ⚠️ Attaching is the operator's, and it is the only way anything gets in here. There is no
+        // verb that creates an identity, on purpose.
+        if (Argument(args, "--attach") is { } site && Argument(args, "--field") is not null)
+        {
+            var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+            for (var i = 0; i < args.Length - 1; i++)
+            {
+                if (string.Equals(args[i], "--field", StringComparison.OrdinalIgnoreCase) &&
+                    args[i + 1].Split('=', 2) is [var key, var value])
+                {
+                    fields[key] = value;
+                }
+            }
+
+            vault.Attach(new AttachedIdentity(site, fields, Argument(args, "--note") ?? string.Empty));
+            Console.WriteLine($"Attached for '{site}': {string.Join(", ", fields.Keys)}. Values are never printed.");
+            return 0;
+        }
+
+        if (Argument(args, "--detach") is { } gone)
+        {
+            vault.Detach(gone);
+            Console.WriteLine($"'{gone}' withdrawn.");
+            return 0;
+        }
+
+        var wanted = Argument(args, "--for");
+        if (string.IsNullOrWhiteSpace(wanted))
+        {
+            Console.Error.WriteLine("Ask with --for <site> --why <what you are about to do>.");
+            return 1;
+        }
+
+        var answer = vault.Ask(
+            wanted,
+            Chair(args, "--chair") ?? ChairKind.Worker,
+            Argument(args, "--why") ?? string.Empty);
+
+        Console.WriteLine(answer.Because);
+
+        if (answer is { Granted: true, Identity: { } identity })
+        {
+            foreach (var (key, value) in identity.Fields)
+            {
+                Console.WriteLine($"{key}={value}");
+            }
+        }
+
+        return answer.Granted ? 0 : 2;
+    }
+
+    private static int SelfVerb(SisyphosPaths paths, string[] args)
+    {
+        var self = new SelfBuild(paths);
+
+        if (Argument(args, "--discard") is { } discard)
+        {
+            self.Discard(discard);
+            Console.WriteLine($"{discard} discarded, worktree removed.");
+            return 0;
+        }
+
+        if (args.Contains("--prove"))
+        {
+            Console.WriteLine("Building and gating a candidate in a worktree. The running copy is not touched.");
+            var candidate = self.Prove();
+
+            Console.WriteLine($"{candidate.Id}  {candidate.State}");
+            Console.WriteLine(candidate.Says);
+
+            if (candidate.State is CandidateState.WaitingForAClick)
+            {
+                Console.WriteLine();
+                Console.WriteLine(SelfBuild.WhatPromotionMeans(candidate));
+            }
+
+            return candidate.State is CandidateState.Failed ? 2 : 0;
+        }
+
+        Console.WriteLine(self.ThisIsTheToolItself()
+            ? "This project is SISYPHOS itself. `sisyphos self --prove` builds a candidate in a worktree."
+            : "This project is not SISYPHOS, so there is no self-build here.");
+
+        foreach (var candidate in self.All())
+        {
+            Console.WriteLine($"{candidate.Id}  {candidate.State,-18} {candidate.Says}");
+        }
+
+        return 0;
+    }
+
     private static int Gate(SisyphosPaths paths, string[] args)
     {
         var gate = new MachineGate(paths);
@@ -937,6 +1114,13 @@ internal static class Program
               hand   --window <title> --x <n> --y <n>           last resort: a point from its corner
               hand   --window <title> --inspect                 what is in there, so nobody guesses
               hand   --never-click                              the six things it will not touch
+              skill  --propose <name> --what <s> --body <s>
+                     --because <the real case>                  proposes something worth keeping
+              skill  --approve <name> | --remove <name> | --list
+              identity --for <site> --why <s>                   asks for what the operator attached
+              identity --attach <site> --field k=v [--note <s>] the operator lends something
+              identity --list | --detach <site> | --audit
+              self   [--prove | --discard <id>]                 SISYPHOS working on SISYPHOS
               ran    --text "<command line>"                    tells the watch what I just ran
               watch  [--every <seconds>]                        live: who is working, on which model
               triage [--turn <id>]                              the floor for a turn, and why
