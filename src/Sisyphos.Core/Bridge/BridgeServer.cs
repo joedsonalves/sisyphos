@@ -596,12 +596,54 @@ public sealed class BridgeServer : IAsyncDisposable
                 var text = PairEngine.RenderForTheWorker(verdict);
                 var delivered = _courier?.Send(ChairKind.Supervisor, ChairKind.Worker, text).Delivered ?? false;
 
+                // ⚠️ Giving the verdict IS the supervisor's turn ending, and it closes through the
+                // host rather than through the engine — deliberately. Closing it through the engine
+                // would run the gate a second time in one cycle and build a dossier about the
+                // judgement, which would then wake somebody to judge the judging. Nobody judges the
+                // supervisor in this design; the operator reads the journal in the morning.
+                //
+                // It also turns the cycle counter over, which is what makes "cycle N" mean anything.
+                if (_host.Supervisor.OpenTurn is { } judging)
+                {
+                    _host.CloseTurn(
+                        judging.Id,
+                        TurnEnvelope.From(
+                            $"Judged {body.TurnId} at {(Enum.TryParse<Rung>(body.Rung, true, out var spent) ? spent : Rung.Reading)}",
+                            verdict.Why,
+                            null,
+                            verdict.Outcome.ToString(),
+                            "none — a verdict settles or it is not a verdict",
+                            verdict.NextMission));
+                }
+
+                // And the next mission opens the worker's next turn, which is step 10 looping back
+                // to step 1. Without this the loop stops after every cycle waiting for somebody to
+                // start the next one, which is the thing the operator went to bed to avoid.
+                var opened = string.Empty;
+                if (verdict.NextMission.Length > 0 && _quota.Current() is null)
+                {
+                    try
+                    {
+                        _ = _host.Worker.Current ?? _host.Seat(ChairKind.Worker);
+                        var next = _host.OpenTurn(ChairKind.Worker);
+                        _watch.MissionGiven(ChairKind.Worker, verdict.NextMission);
+                        opened = next.Id;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // The worker already has a turn open. Its mission arrived with the verdict
+                        // either way, and a second open would be the loop tripping over itself.
+                    }
+                }
+
                 await WriteAsync(context, 200, new
                 {
                     outcome = verdict.Outcome.ToString(),
                     againstTheGate = verdict.AgainstTheGate,
                     delivered,
                     text,
+                    nextTurn = opened,
+                    cycle = _host.CurrentCycle,
                     journal = new { outcome = recorded.Outcome.ToString(), commit = recorded.Commit, said = recorded.Said, unpushed = recorded.Unpushed },
                 });
 

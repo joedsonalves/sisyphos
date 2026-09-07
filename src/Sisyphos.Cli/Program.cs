@@ -398,6 +398,53 @@ internal static class Program
         var bridge = new BridgeServer(
             host, engine, new Interview(paths), quota, courier, models, new RepoJournal(paths), watch, new ButtonBoard(paths));
 
+        // ⚠️ This is the link that closes the cycle, and it was missing until the very end: the
+        // engine raised DossierReady and nothing listened, so the supervisor was never woken by
+        // anything except the operator. Every other piece existed and the loop still could not run
+        // a night by itself — a reminder that a design is not finished when its parts are.
+        //
+        // The order matters: the model for the rung is asked for BEFORE the dossier is delivered,
+        // so the session that reads it is already the one being paid for. Switching afterwards
+        // would buy the expensive model for the cheap half of the work.
+        engine.DossierReady += dossier =>
+        {
+            if (dossier.Turn.Chair is not ChairKind.Worker)
+            {
+                return;
+            }
+
+            var decision = ladder.Decide(dossier, engine.History().Where(d => d.Turn.Id != dossier.Turn.Id).ToList());
+            models.Ensure(ChairKind.Supervisor, decision.Model);
+
+            try
+            {
+                // Seated if empty, for the same reason a mission seats the worker: being woken IS
+                // the supervisor's mission, and refusing because nobody had sat down yet would make
+                // the loop depend on an order the operator has to arrange by hand.
+                _ = host.ChairFor(ChairKind.Supervisor).Current ?? host.Seat(ChairKind.Supervisor);
+                host.OpenTurn(ChairKind.Supervisor);
+            }
+            catch (InvalidOperationException)
+            {
+                // Already its move. The dossier still goes: a supervisor mid-turn reading one more
+                // fact is fine, and one that never got it is a cycle that stops.
+            }
+
+            var floor = decision.Forced
+                ? $"You have to start at {decision.Floor}. Why:{Environment.NewLine}  - " +
+                  string.Join(Environment.NewLine + "  - ", decision.Because)
+                : $"Nothing forces you above {decision.Floor}. It is a floor, not a ceiling.";
+
+            var text =
+                dossier.Render() + Environment.NewLine + Environment.NewLine +
+                "--- HOW DEEP ---" + Environment.NewLine + floor + Environment.NewLine + Environment.NewLine +
+                "Close with `sisyphos verdict --turn " + dossier.Turn.Id +
+                " --accept|--return --why \"...\" --next \"...\" --rung <what you actually spent>`.";
+
+            Console.WriteLine($"[dossier] {dossier.Turn.Id} floor {decision.Floor} on {decision.Model}");
+            courier.Send(ChairKind.Worker, ChairKind.Supervisor, text, LetterKind.FromTool);
+        };
+
         // ⚠️ A wire reaches the supervisor as a measured fact and does not stop the worker. The
         // delivery is the same courier as everything else, so a wire that fires while the operator
         // is typing waits for the same gap a verdict would.
