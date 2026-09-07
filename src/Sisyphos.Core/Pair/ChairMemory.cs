@@ -29,6 +29,39 @@ public interface IChairMemory
 
     /// <summary>Writes down that this session took the seat.</summary>
     void Record(Session session);
+
+    /// <summary>Writes down that this chair has a move open right now.</summary>
+    /// <remarks>
+    /// ⚠️ Measured 07/09/2026 by killing the process mid-turn: the seat came back and the move did
+    /// not. The chair said <c>worker-2</c> and <c>openTurn: null</c>, so the turn that was in flight
+    /// was orphaned — nobody was mid-anything, nobody was owed a verdict, and both chairs read as
+    /// idle. That is the shape a power cut has, and a loop meant to run overnight cannot have it.
+    /// </remarks>
+    void RecordOpenTurn(Turn turn);
+
+    /// <summary>Forgets the open move, because it closed.</summary>
+    void ForgetOpenTurn(ChairKind chair);
+
+    /// <summary>The move this chair had open when the last process ended, or null.</summary>
+    Turn? OpenTurnFor(ChairKind chair);
+
+    /// <summary>How far the pair had got, so a restart does not start counting again.</summary>
+    /// <remarks>
+    /// ⚠️ Without this the turn counter restarts at one and the next turn is called <c>t0001</c>
+    /// again — the same name as the one still open — and the cycle number goes back to 1 in every
+    /// record that reads it. Both are silent: the journal simply reads as if the night began now.
+    /// </remarks>
+    Progress ReadProgress();
+
+    void RecordProgress(Progress progress);
+}
+
+/// <param name="TurnsOpened">How many turns this pair has ever opened.</param>
+/// <param name="Cycle">The cycle it is in.</param>
+public sealed record Progress(int TurnsOpened, int Cycle)
+{
+    /// <summary>Nothing has happened yet: no turns, first cycle.</summary>
+    public static Progress None { get; } = new(0, 1);
 }
 
 /// <summary>A chair's memory as one small JSON file per chair, under the git-ignored state root.</summary>
@@ -47,6 +80,83 @@ public sealed class FileChairMemory(SisyphosPaths paths) : IChairMemory
 
         var started = DateTimeOffset.TryParse(seated.StartedAt, out var parsed) ? parsed : DateTimeOffset.MinValue;
         return new Session(seated.SessionId, chair, seated.Ordinal, started);
+    }
+
+    private string OpenTurnFile(ChairKind chair) =>
+        Path.Combine(paths.ChairsDirectory, chair.ToString().ToLowerInvariant() + "-turn.json");
+
+    private string ProgressFile => Path.Combine(paths.ChairsDirectory, "progress.json");
+
+    private sealed record OpenMove(string Id, int CycleNumber, string SessionId, string OpenedAt);
+
+    public void RecordOpenTurn(Turn turn)
+    {
+        Directory.CreateDirectory(paths.ChairsDirectory);
+        File.WriteAllText(
+            OpenTurnFile(turn.Chair),
+            JsonSerializer.Serialize(
+                new OpenMove(turn.Id, turn.CycleNumber, turn.SessionId, turn.OpenedAt.ToString("O")),
+                Options));
+    }
+
+    public void ForgetOpenTurn(ChairKind chair)
+    {
+        try
+        {
+            File.Delete(OpenTurnFile(chair));
+        }
+        catch (IOException)
+        {
+            // A leftover file is read back against the chair it names and re-closed harmlessly;
+            // failing a close because a delete did not land would be the worse trade.
+        }
+    }
+
+    public Turn? OpenTurnFor(ChairKind chair)
+    {
+        var file = OpenTurnFile(chair);
+        if (!File.Exists(file))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (JsonSerializer.Deserialize<OpenMove>(File.ReadAllText(file), Options) is not { } move)
+            {
+                return null;
+            }
+
+            var opened = DateTimeOffset.TryParse(move.OpenedAt, out var parsed) ? parsed : DateTimeOffset.MinValue;
+            return new Turn(move.Id, chair, move.CycleNumber, move.SessionId, opened);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public Progress ReadProgress()
+    {
+        if (!File.Exists(ProgressFile))
+        {
+            return Progress.None;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<Progress>(File.ReadAllText(ProgressFile), Options) ?? Progress.None;
+        }
+        catch (JsonException)
+        {
+            return Progress.None;
+        }
+    }
+
+    public void RecordProgress(Progress progress)
+    {
+        Directory.CreateDirectory(paths.ChairsDirectory);
+        File.WriteAllText(ProgressFile, JsonSerializer.Serialize(progress, Options));
     }
 
     public void Record(Session session)

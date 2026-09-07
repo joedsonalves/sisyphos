@@ -52,6 +52,12 @@ public sealed class SisyphosHost
         _memory = memory;
         Paths.EnsureCreated();
         KeptOutOfHistory = ProtectTheStateRoot();
+
+        // ⚠️ Picked up before anything else runs. A process that starts counting turns again from
+        // one names its next turn after the one still open, and puts the night back in cycle 1.
+        var progress = _memory?.ReadProgress() ?? Progress.None;
+        _turnsOpened = progress.TurnsOpened;
+        _cycle = progress.Cycle;
     }
 
     /// <summary>What was done to keep the state root out of the pointed project's history.</summary>
@@ -203,6 +209,15 @@ public sealed class SisyphosHost
             }
 
             chair.Current = _memory?.Last(kind);
+
+            // ⚠️ The move comes back with the seat, and into _turns as well as onto the chair — a
+            // restored turn that the host cannot find by id is a turn nobody can ever close.
+            if (chair.Current is not null && _memory?.OpenTurnFor(kind) is { } open)
+            {
+                _turns[open.Id] = open;
+                chair.OpenTurn = open;
+            }
+
             return chair.Current;
         }
     }
@@ -269,6 +284,8 @@ public sealed class SisyphosHost
 
             _turns[turn.Id] = turn;
             chair.OpenTurn = turn;
+            _memory?.RecordOpenTurn(turn);
+            _memory?.RecordProgress(new Progress(_turnsOpened, _cycle));
             return turn;
         }
     }
@@ -317,6 +334,7 @@ public sealed class SisyphosHost
             turn.ClosedBySessionId = chair.Current?.Id ?? turn.SessionId;
 
             chair.OpenTurn = null;
+            _memory?.ForgetOpenTurn(turn.Chair);
             _closed.Add(turn);
 
             // The cycle turns over on the supervisor's move, because the supervisor's move is what
@@ -326,6 +344,8 @@ public sealed class SisyphosHost
             {
                 _cycle++;
             }
+
+            _memory?.RecordProgress(new Progress(_turnsOpened, _cycle));
         }
 
         TurnClosed?.Invoke(turn);

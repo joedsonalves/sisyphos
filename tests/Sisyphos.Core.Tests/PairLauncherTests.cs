@@ -209,4 +209,18 @@ public sealed class PairLauncherTests
         Assert.False(launcher.IsAlive(ChairKind.Supervisor));
         Assert.Null(launcher.Adopt(ChairKind.Supervisor));
     }
+
+    [Fact]
+    public void A_chair_can_find_the_tool_it_is_told_to_report_to()
+    {
+        // ⚠️ Every letter a chair gets ends with `sisyphos turn`, and `sisyphos` was on nobody's
+        // PATH. The chair would do the work, fail to hand it in, and then be closed by the give-up
+        // detector as Abandoned — a good turn sent to the deepest triage there is, for a reason
+        // that has nothing to do with the work.
+        using var space = TestWorkspace.Create();
+        var planner = new ChairLaunchPlanner(space.Host.Paths) { ToolDirectory = @"C:	ools\sisyphos\" };
+        var plan = planner.Plan(space.Host.Seat(ChairKind.Worker), new Dictionary<string, string>());
+
+        Assert.Contains(@"set ""PATH=C:	ools\sisyphos;%PATH%""", plan.Script, StringComparison.Ordinal);
+    }
 }

@@ -19,6 +19,23 @@ public sealed class ChairLaunchPlanner(SisyphosPaths paths)
     public const string DefaultCommand = "claude --dangerously-skip-permissions";
 
     /// <summary>
+    /// Where the tool's own executable lives, put on the chair's PATH.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Found by running the loop on this machine: every letter a chair receives tells it to close
+    /// with <c>sisyphos turn</c>, and <c>sisyphos</c> was on nobody's PATH. The chair would have done
+    /// the work, tried to hand it in, been told the command does not exist, and then — having no way
+    /// to close the turn — been closed by the give-up detector as <c>Abandoned</c>, which sends its
+    /// perfectly good turn to the deepest and most expensive triage there is.
+    ///
+    /// It is the directory of whatever binary is serving, not a fixed path, so a SISYPHOS running
+    /// from a copy of itself hands its chairs that same copy. That matters here more than anywhere:
+    /// when the tool works on its own repository, the copy is the whole reason the repository's
+    /// <c>bin</c> is free to be rebuilt.
+    /// </remarks>
+    public string ToolDirectory { get; init; } = AppContext.BaseDirectory;
+
+    /// <summary>
     /// The characters a title may keep.
     /// </summary>
     /// <remarks>
@@ -66,6 +83,7 @@ public sealed class ChairLaunchPlanner(SisyphosPaths paths)
             script.AppendLine($"set \"{key}={value}\"");
         }
 
+        script.AppendLine($"set \"PATH={ToolDirectory.TrimEnd(Path.DirectorySeparatorChar)};%PATH%\"");
         script.AppendLine($"cd /d \"{root}\"");
         script.AppendLine(command);
 

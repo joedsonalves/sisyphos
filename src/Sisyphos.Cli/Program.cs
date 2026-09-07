@@ -1,4 +1,5 @@
 using Sisyphos.Core;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 
@@ -11,6 +12,7 @@ using Sisyphos.Core.Git;
 using Sisyphos.Core.Hand;
 using Sisyphos.Core.Handoff;
 using Sisyphos.Core.Identity;
+using Sisyphos.Core.Recovery;
 using Sisyphos.Core.Reflexive;
 using Sisyphos.Core.Skills;
 using Sisyphos.Core.Interviewing;
@@ -63,6 +65,7 @@ internal static class Program
         {
             "open" => Open(host, launcher, paths, args),
             "trust" => Trust(paths, args),
+            "recover" => Recover(host, paths, args),
             "close" => Close(host, launcher, args),
             "chairs" => Chairs(host, launcher, args),
             "say" => Say(host, launcher, args),
@@ -237,6 +240,41 @@ internal static class Program
         Console.WriteLine(check.Says);
 
         return check.Trusted ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Puts the pair back on screen after a power cut, and says what came back with it.
+    /// </summary>
+    /// <remarks>
+    /// The same sweep <c>serve</c> runs at startup, exposed on its own so the operator can ask for
+    /// it — and so the answer to "what survives if the lights go out" is something that can be run
+    /// rather than something to be believed.
+    /// </remarks>
+    private static int Recover(SisyphosHost host, SisyphosPaths paths, string[] args)
+    {
+        var launcher = new PairLauncher(host, new WindowsChairWindows(), new ChairLaunchPlanner(paths), new FolderTrust());
+        var recovery = new CrashRecovery(
+            host,
+            launcher,
+            new CeilingWatch(host),
+            new Courier(host, new WindowsCourierHands()),
+            paths);
+
+        var results = Chair(args) is { } one ? [recovery.Recover(one)] : recovery.Sweep();
+        var worst = 0;
+
+        foreach (var back in results)
+        {
+            Console.WriteLine($"{back.Chair,-11} {back.Outcome}");
+            Console.WriteLine($"            {back.Says}");
+
+            if (back.Outcome is RecoveryOutcome.CouldNotReopen)
+            {
+                worst = 2;
+            }
+        }
+
+        return worst;
     }
 
     private static int Close(SisyphosHost host, PairLauncher launcher, string[] args)
@@ -436,8 +474,60 @@ internal static class Program
     /// because by the time the second host looked it was already ignored. Two objects owning one
     /// folder's state is the shape of that whole class of bug.
     /// </remarks>
+    /// <summary>
+    /// Copies the tool beside its own state and starts that copy, so the repository's <c>bin</c>
+    /// is free to be rebuilt.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Only needed when SISYPHOS is pointed at SISYPHOS, and then it is not optional. Windows
+    /// locks the DLLs of a running process: with <c>serve</c> running out of <c>bin\Debug</c>, the
+    /// worker's very first <c>dotnet build</c> fails with "the file is locked by: sisyphos" — and
+    /// the gate the tool runs on the worker's behalf fails the same way, so every turn in the night
+    /// reads as a broken build caused by the tool watching it.
+    ///
+    /// Measured 07/09/2026, by doing exactly that and reading the MSB3027.
+    ///
+    /// The copy also becomes what the chairs get on their PATH, because they are handed the
+    /// directory of whatever binary is serving them.
+    /// </remarks>
+    private static int ServeFromACopy(SisyphosPaths paths, string[] args)
+    {
+        var from = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+        var to = Path.Combine(paths.StateRoot, "bin");
+
+        if (string.Equals(from, to.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+        {
+            Console.Error.WriteLine("This is already the copy. Run it without --copy.");
+            return 2;
+        }
+
+        Directory.CreateDirectory(to);
+        foreach (var file in Directory.GetFiles(from))
+        {
+            File.Copy(file, Path.Combine(to, Path.GetFileName(file)), overwrite: true);
+        }
+
+        var exe = Path.Combine(to, Path.GetFileName(Environment.ProcessPath) ?? "sisyphos.exe");
+        Console.WriteLine($"serving from {exe}");
+
+        using var copy = Process.Start(new ProcessStartInfo(exe)
+        {
+            Arguments = "serve " + string.Join(' ', args.Skip(1).Where(a => a != "--copy")),
+            WorkingDirectory = paths.RepositoryRoot,
+            UseShellExecute = false,
+        });
+
+        copy?.WaitForExit();
+        return copy?.ExitCode ?? 1;
+    }
+
     private static int Serve(SisyphosHost host, SisyphosPaths paths, string[] args)
     {
+        if (args.Contains("--copy"))
+        {
+            return ServeFromACopy(paths, args);
+        }
+
         var ladder = new TriageLadder(paths);
         var engine = new PairEngine(host, new MachineGate(paths), new RepoFacts(paths), ladder);
         var quota = new QuotaWatch(paths);
@@ -448,16 +538,20 @@ internal static class Program
         // window belongs to whom, because the chair's name is on disk and the window is on screen.
         var launcher = new PairLauncher(host, new WindowsChairWindows(), new ChairLaunchPlanner(paths), new FolderTrust());
 
-        foreach (var kind in (ChairKind[])[ChairKind.Supervisor, ChairKind.Worker])
-        {
-            if (host.Resume(kind) is not null)
-            {
-                launcher.Adopt(kind);
-            }
-        }
-
         var watch = new PairWatch(host, new RepoFacts(paths));
         var ceiling = new CeilingWatch(host);
+
+        // ⚠️ Not just Resume + Adopt, which is what this was and which is why a power cut ended the
+        // night. Adopt finds a window that is still there; after a cut there is none, and the old
+        // code then did nothing at all — both chairs read as idle with a turn owed and no way to
+        // notice. The sweep reopens what is gone and resumes the Claude Code session that was in it.
+        foreach (var back in new CrashRecovery(host, launcher, ceiling, courier, paths).Sweep())
+        {
+            if (back.Outcome is not RecoveryOutcome.NothingToDo)
+            {
+                Console.WriteLine($"[recover] {back.Chair}: {back.Says}");
+            }
+        }
         var rotation = new ChairRotation(host, ceiling, launcher, courier, engine, new RepoFacts(paths), paths);
         var bridge = new BridgeServer(
             host, engine, new Interview(paths), quota, courier, models, new RepoJournal(paths), watch,
@@ -1227,6 +1321,8 @@ internal static class Program
               open   --chair supervisor|worker [--root <dir>]   opens the chair's window
               close  --chair supervisor|worker [--root <dir>]   closes it, by window, never by process
               trust  [--grant] [--because "<why>"]               whether Claude Code opens here without asking
+              recover [--chair supervisor|worker]                puts the pair back after a power cut
+              serve  [--copy]                                    the bridge; --copy when working on SISYPHOS itself
               chairs [--root <dir>]                             what each seat holds, and where it is
               say    --to supervisor|worker --text <s> | --file <f>
                      [--from <chair>] [--tool] [--never-steal]  types it into that chair's window
