@@ -9,10 +9,28 @@ namespace Sisyphos.Core.Tests;
 /// </summary>
 public sealed class RepoIgnoreTests
 {
+    /// <remarks>
+    /// ⚠️ A real <c>git init</c>, not a folder called .git. The fake one was enough while this class
+    /// compared strings, and stopped being enough the moment it started asking git — which is the
+    /// point of asking git. A test fixture that only looks like the real thing passes until the
+    /// code under test starts depending on the part that was faked.
+    /// </remarks>
     private static string Repo()
     {
         var root = Path.Combine(Path.GetTempPath(), "sisyphos tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Path.Combine(root, ".git"));
+        Directory.CreateDirectory(root);
+
+        using var git = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "git",
+            Arguments = "init -q -b main",
+            WorkingDirectory = root,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        })!;
+
+        git.WaitForExit(20_000);
         return root;
     }
 
@@ -30,7 +48,10 @@ public sealed class RepoIgnoreTests
         var text = File.ReadAllText(Path.Combine(root, ".gitignore"));
         Assert.Contains("/captures/", text, StringComparison.Ordinal);
         Assert.Contains("SISYPHOS added this: screenshots the hand took", text, StringComparison.Ordinal);
-        Assert.False(File.Exists(Path.Combine(root, ".git", "info", "exclude")));
+        // git init writes its own .git/info/exclude, so the check is that OUR line is not in it —
+        // not that the file is absent.
+        var exclude = Path.Combine(root, ".git", "info", "exclude");
+        Assert.DoesNotContain("/captures/", File.Exists(exclude) ? File.ReadAllText(exclude) : string.Empty, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -88,6 +109,32 @@ public sealed class RepoIgnoreTests
 
         Assert.Equal(IgnoredIn.AlreadyIgnored, second.Where);
         Assert.Single(File.ReadAllLines(Path.Combine(root, ".gitignore")), l => l.Trim() == "/captures/");
+    }
+
+    [Fact]
+    public void A_rule_already_in_force_under_another_spelling_is_not_duplicated()
+    {
+        // ⚠️ Caught in this repository's own history: the tool appended "/.sisyphos/" to a file that
+        // already said ".sisyphos/". Two rules, same effect, different spellings, committed in the
+        // operator's name. Ignore rules compose across files, negations and directories, and the
+        // only thing that knows what they add up to is git.
+        var root = Repo();
+        File.WriteAllText(Path.Combine(root, ".gitignore"), ".sisyphos/\n");
+
+        var result = RepoIgnore.MustNotBePublished(root, "/.sisyphos/", "the state root");
+
+        Assert.Equal(IgnoredIn.AlreadyIgnored, result.Where);
+        Assert.Single(File.ReadAllLines(Path.Combine(root, ".gitignore")), l => l.Contains("sisyphos", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_glob_that_git_cannot_be_asked_about_falls_back_to_reading_the_file()
+    {
+        var root = Repo();
+        File.WriteAllText(Path.Combine(root, ".gitignore"), "*.tmp\n");
+
+        Assert.Equal(IgnoredIn.AlreadyIgnored, RepoIgnore.MustNotBePublished(root, "*.tmp", "scratch").Where);
+        Assert.Equal(IgnoredIn.GitIgnore, RepoIgnore.MustNotBePublished(root, "*.dump", "dumps").Where);
     }
 
     [Fact]

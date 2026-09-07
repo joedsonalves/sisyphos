@@ -68,9 +68,9 @@ public static class RepoIgnore
         }
 
         var file = Path.Combine(repositoryRoot, ".gitignore");
-        if (Already(file, pattern))
+        if (Already(repositoryRoot, pattern))
         {
-            return new IgnoreResult(IgnoredIn.AlreadyIgnored, pattern, $"{pattern} was already in .gitignore.");
+            return new IgnoreResult(IgnoredIn.AlreadyIgnored, pattern, $"{pattern} is already ignored here.");
         }
 
         Append(
@@ -105,9 +105,9 @@ public static class RepoIgnore
         }
 
         var file = Path.Combine(gitDirectory, "info", "exclude");
-        if (Already(file, pattern))
+        if (Already(repositoryRoot, pattern))
         {
-            return new IgnoreResult(IgnoredIn.AlreadyIgnored, pattern, $"{pattern} was already excluded locally.");
+            return new IgnoreResult(IgnoredIn.AlreadyIgnored, pattern, $"{pattern} is already ignored here.");
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -125,8 +125,73 @@ public static class RepoIgnore
             $"{pattern} excluded in this clone only — {reason}.");
     }
 
-    private static bool Already(string file, string pattern) =>
-        File.Exists(file) && File.ReadAllLines(file).Any(l => l.Trim() == pattern.Trim());
+    /// <summary>
+    /// Whether git already ignores what this pattern is for.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Asked of git, not matched as a string, and the first version did match as a string. It
+    /// appended <c>/.sisyphos/</c> to a file that already said <c>.sisyphos/</c> — two rules with
+    /// the same effect and different spellings, in the operator's own repository, committed. Every
+    /// project the tool touches that already ignores the folder its own way would collect a
+    /// duplicate.
+    ///
+    /// Ignore rules compose across files, negations and directories, and the only thing that knows
+    /// what they add up to is git. This is the same lesson as the vault backup check, learned twice.
+    /// </remarks>
+    private static bool Already(string repositoryRoot, string pattern)
+    {
+        // A pattern is not a path: strip the anchoring and trailing slash to get something to ask
+        // about. A rule that names no real path — a glob like *.tmp — falls back to the string
+        // comparison, which is the honest answer for something git cannot be asked about directly.
+        var trimmed = pattern.Trim();
+        var probe = trimmed.Trim('/');
+
+        if (probe.Length == 0 || probe.Contains('*'))
+        {
+            return Written(repositoryRoot, pattern);
+        }
+
+        // ⚠️ A pattern ending in a slash matches a DIRECTORY, and git can only tell that a path is
+        // one if it exists. Asking about ".sisyphos" before the folder is there returns "not
+        // ignored" even though ".sisyphos/" is right there in the file. Asking about a path inside
+        // it works whether or not anything exists, because the directory rule covers its contents.
+        if (trimmed.EndsWith('/'))
+        {
+            probe += "/probe";
+        }
+
+        var asked = Gate.Shell.Run(
+            "git",
+            $"check-ignore -q \"{probe}\"",
+            repositoryRoot,
+            TimeSpan.FromSeconds(30));
+
+        // check-ignore exits 0 when the path IS ignored, 1 when it is not, and 128 when something
+        // went wrong — in which case the string comparison is better than guessing.
+        return asked.ExitCode switch
+        {
+            0 => true,
+            1 => false,
+            _ => Written(repositoryRoot, pattern),
+        };
+    }
+
+    private static bool Written(string repositoryRoot, string pattern)
+    {
+        foreach (var file in (string[])
+        [
+            Path.Combine(repositoryRoot, ".gitignore"),
+            Path.Combine(repositoryRoot, ".git", "info", "exclude"),
+        ])
+        {
+            if (File.Exists(file) && File.ReadAllLines(file).Any(l => l.Trim() == pattern.Trim()))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static void Append(string file, IReadOnlyList<string> lines)
     {
