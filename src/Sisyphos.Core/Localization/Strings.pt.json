@@ -30,6 +30,13 @@
   "buttons.refuse": "Recusar",
   "buttons.policy": "Allowlist: {0}",
 
+  "self.title": "O SISYPHOS trabalhando no SISYPHOS",
+  "self.waiting": "A candidata {0} foi compilada e passou no gate numa worktree. Ela não está em serviço, e não se coloca lá sozinha.",
+  "self.promote": "Preparar a promoção",
+  "self.staged": "{0} está preparada. Feche as duas cadeiras e esta janela, e rode {1}. É o único momento em que o loop para de propósito.",
+  "self.rollback": "Devolver o binário anterior",
+  "self.kept": "Há um binário anterior guardado. Ele volta sem compilar nada, que é justamente o caso para o qual isto existe.",
+
   "elevation.warning": "O SISYPHOS não está elevado",
   "elevation.explain": "As cadeiras vão abrir, e o correio janela-a-janela para elas não vai funcionar: um processo não elevado não consegue mandar entrada para um elevado. Nada vai avisar na hora — as mensagens simplesmente não chegam.",
   "elevation.elevate": "Reiniciar elevado",

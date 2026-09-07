@@ -30,6 +30,13 @@
   "buttons.refuse": "Refuse",
   "buttons.policy": "Allowlist: {0}",
 
+  "self.title": "SISYPHOS working on SISYPHOS",
+  "self.waiting": "Candidate {0} was built and gated in a worktree. It is not in service, and it will not put itself there.",
+  "self.promote": "Stage it for promotion",
+  "self.staged": "{0} is staged. Close both chairs and this window, then run {1}. That is the only moment the loop stops on purpose.",
+  "self.rollback": "Put the previous binary back",
+  "self.kept": "A previous binary is kept. It goes back with no build, which is the case this exists for.",
+
   "elevation.warning": "SISYPHOS is not elevated",
   "elevation.explain": "The chairs will open, and window-to-window mail to them will not work: a process that is not elevated cannot send input to one that is. Nothing will say so at the time — the messages simply will not arrive.",
   "elevation.elevate": "Restart elevated",

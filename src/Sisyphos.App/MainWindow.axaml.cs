@@ -11,6 +11,7 @@ using Sisyphos.Core.Git;
 using Sisyphos.Core.Localization;
 using Sisyphos.Core.Pair;
 using Sisyphos.Core.Quota;
+using Sisyphos.Core.Reflexive;
 using Sisyphos.Core.Workspace;
 using Sisyphos.Windows;
 
@@ -43,6 +44,8 @@ public partial class MainWindow : Window
     private readonly ButtonBoard _board;
     private readonly QuotaWatch _quota;
     private readonly RepoJournal _journal;
+    private readonly SelfBuild _self;
+    private readonly Promotion _promotion;
     private readonly DispatcherTimer _refresh;
     private Localizer _text;
 
@@ -60,6 +63,8 @@ public partial class MainWindow : Window
         _board = new ButtonBoard(paths);
         _quota = new QuotaWatch(paths);
         _journal = new RepoJournal(paths);
+        _self = new SelfBuild(paths);
+        _promotion = new Promotion(paths);
         _text = Localizer.For();
 
         var picker = this.FindControl<ComboBox>("LanguagePicker")!;
@@ -94,6 +99,9 @@ public partial class MainWindow : Window
         this.FindControl<Button>("ElevateButton")!.Content = _text["elevation.elevate"];
         this.FindControl<Button>("AnywayButton")!.Content = _text["elevation.anyway"];
         this.FindControl<TextBlock>("ButtonsTitle")!.Text = _text["buttons.title"];
+        this.FindControl<TextBlock>("SelfTitle")!.Text = _text["self.title"];
+        this.FindControl<Button>("PromoteButton")!.Content = _text["self.promote"];
+        this.FindControl<Button>("RollbackButton")!.Content = _text["self.rollback"];
         this.FindControl<Button>("PushButton")!.Content = _text["journal.push"];
         this.FindControl<TextBlock>("Free")!.Text = _text["watch.free"];
     }
@@ -139,6 +147,8 @@ public partial class MainWindow : Window
         this.FindControl<Border>("UnpushedBand")!.IsVisible = unpushed > 0;
         this.FindControl<TextBlock>("UnpushedText")!.Text = _text.Format("journal.unpushed", unpushed);
 
+        RefreshSelf();
+
         this.FindControl<TextBlock>("Policy")!.Text = _text.Format("buttons.policy", ButtonAllowlist.Load(_paths).Why);
 
         this.FindControl<ItemsControl>("Buttons")!.ItemsSource = _board.All()
@@ -151,6 +161,59 @@ public partial class MainWindow : Window
                 b.State is ButtonState.Waiting,
                 _text["buttons.run"]))
             .ToList();
+    }
+
+    /// <summary>
+    /// SISYPHOS working on SISYPHOS: what is waiting, and the click that is the operator's act.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ The click stages and stops. It does not swap, and it could not: the swap replaces the copy
+    /// the tool serves itself from, and this window is part of what is holding it. So the operator
+    /// agrees here, and the swap is a script they run with everything closed — which is also the one
+    /// moment the loop stops on purpose.
+    /// </remarks>
+    private void RefreshSelf()
+    {
+        var band = this.FindControl<Border>("SelfBand")!;
+        var promote = this.FindControl<Button>("PromoteButton")!;
+        var rollback = this.FindControl<Button>("RollbackButton")!;
+
+        var waiting = _self.All().LastOrDefault(c => c.State is CandidateState.WaitingForAClick);
+        var staged = _promotion.Waiting();
+
+        band.IsVisible = waiting is not null || staged is not null || _promotion.CanRollBack;
+        rollback.IsVisible = _promotion.CanRollBack;
+        promote.IsVisible = waiting is not null && staged is null;
+
+        this.FindControl<TextBlock>("SelfState")!.Text = staged is not null
+            ? _text.Format("self.staged", staged.CandidateId, _promotion.SwapScript)
+            : waiting is not null
+                ? _text.Format("self.waiting", waiting.Id)
+                : _text["self.kept"];
+
+        this.FindControl<TextBlock>("SelfMeans")!.Text =
+            waiting is not null && staged is null ? SelfBuild.WhatPromotionMeans(waiting) : string.Empty;
+    }
+
+    /// <remarks>
+    /// ⚠️ This click is the whole of the authorisation, and it is why the band shows what promotion
+    /// means before it shows the button. Nothing in the tool can reach this path: the act it makes
+    /// cannot be made anywhere in Core, which is where everything that runs by itself lives.
+    /// </remarks>
+    private void OnPromote(object? sender, RoutedEventArgs e)
+    {
+        if (_self.All().LastOrDefault(c => c.State is CandidateState.WaitingForAClick) is { } candidate)
+        {
+            _promotion.Stage(candidate.Id, OperatorAct.Clicked(candidate.Id, "the SISYPHOS window"));
+        }
+
+        Refresh();
+    }
+
+    private void OnRollback(object? sender, RoutedEventArgs e)
+    {
+        _promotion.RollBack(OperatorAct.Clicked(OperatorAct.TheRollback, "the SISYPHOS window"));
+        Refresh();
     }
 
     private void OnLanguageChanged(object? sender, SelectionChangedEventArgs e)

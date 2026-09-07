@@ -70,6 +70,28 @@
           </StackPanel>
         </Border>
 
+        <!-- SISYPHOS working on SISYPHOS. Shown only when there is something to decide, because a
+             band that is always there is one the operator stops reading — and this is the only
+             control on this screen that changes which binary runs tomorrow. -->
+        <Border x:Name="SelfBand" Padding="14" CornerRadius="6"
+                Background="#1A2333" BorderBrush="#2E4160" BorderThickness="1" IsVisible="False">
+          <StackPanel Spacing="8">
+            <TextBlock x:Name="SelfTitle" FontWeight="SemiBold" FontSize="16" />
+            <TextBlock x:Name="SelfState" TextWrapping="Wrap" Opacity="0.85" />
+
+            <!-- ⚠️ The English text from Core, verbatim, in both languages. It describes the one
+                 irreversible act in the product, and a second copy of it in a translation table is
+                 a second copy that drifts — the operator would then be agreeing to whichever of the
+                 two they happened to read. -->
+            <TextBlock x:Name="SelfMeans" TextWrapping="Wrap" Opacity="0.6" FontSize="12" FontFamily="Consolas" />
+
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button x:Name="PromoteButton" Click="OnPromote" />
+              <Button x:Name="RollbackButton" Click="OnRollback" IsVisible="False" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
         <StackPanel Spacing="6">
           <TextBlock x:Name="ButtonsTitle" FontWeight="SemiBold" FontSize="16" />
           <TextBlock x:Name="Policy" Opacity="0.6" FontSize="12" TextWrapping="Wrap" />

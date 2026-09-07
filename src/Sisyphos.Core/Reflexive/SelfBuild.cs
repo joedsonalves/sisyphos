@@ -22,6 +22,18 @@ public enum CandidateState
 
     /// <summary>Swapped in, did not answer in time, and the previous binary was put back.</summary>
     RolledBack,
+
+    /// <summary>
+    /// The operator staged it: copied beside the running copy, with the running one kept. Still not
+    /// in service — the swap is a separate act, run with both chairs closed.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Appended rather than put in its logical place next to <see cref="WaitingForAClick"/>,
+    /// because these are serialised as numbers and the ledger on disk outlives the build that wrote
+    /// it. Inserting a value in the middle would silently re-read every candidate ever recorded as
+    /// the state after the one it actually reached.
+    /// </remarks>
+    Staged,
 }
 
 /// <param name="Id">Names the candidate in the log and in the button.</param>
@@ -58,12 +70,12 @@ public sealed record Candidate(
 /// disk. A loop that never stops and also changes its own engine in flight is one that loses itself
 /// once and does not come back.
 ///
-/// ⚠️ <b>And the pair does not promote itself in this version.</b> Every candidate stops at
-/// <see cref="CandidateState.WaitingForAClick"/>. That is not missing authorisation — the operator
-/// gave it — it is that the first time this goes wrong, it goes wrong by deleting the thing that
-/// would have fixed it. The click comes off once the mechanism has run a few times with somebody
-/// watching, and that is a decision for the operator to make with evidence rather than for this
-/// class to make with none.
+/// ⚠️ <b>And the pair does not promote itself.</b> Every candidate this class produces stops at
+/// <see cref="CandidateState.WaitingForAClick"/>, and nothing here can move it past that: putting
+/// one into service and taking it back out are <see cref="Promotion"/>, and every method there
+/// needs an <see cref="OperatorAct"/> that nothing in this assembly can make. That is not missing
+/// authorisation — the operator gave it — it is that the first time this goes wrong, it goes wrong
+/// by deleting the thing that would have fixed it.
 /// </remarks>
 public sealed class SelfBuild(SisyphosPaths paths, TimeProvider? clock = null)
 {
@@ -171,6 +183,27 @@ public sealed class SelfBuild(SisyphosPaths paths, TimeProvider? clock = null)
             "promote itself: the first time this goes wrong it goes wrong by deleting the thing that " +
             "would have fixed it. The operator clicks.",
             _clock.GetUtcNow()));
+    }
+
+    /// <summary>
+    /// Moves a candidate's row after something happened to it on disk.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ <c>internal</c>, and it is the whole reason this is not public: the only caller is
+    /// <see cref="Promotion"/>, and it calls this <b>after</b> a file copy it has just done. A
+    /// public way to write <see cref="CandidateState.Promoted"/> into the ledger would be a way for
+    /// a CLI verb — and so for a chair — to put a stamp on a promotion that never happened, which is
+    /// the exact failure the first rule of this project exists to prevent, only with the tool's own
+    /// name on the lie instead of an agent's.
+    /// </remarks>
+    internal Candidate MoveTo(string id, CandidateState state, string says)
+    {
+        if (All().FirstOrDefault(c => c.Id == id) is not { } candidate)
+        {
+            throw new KeyNotFoundException($"No candidate '{id}' to move to {state}.");
+        }
+
+        return Record(candidate with { State = state, Says = says, When = _clock.GetUtcNow() });
     }
 
     /// <summary>Throws away a candidate and its worktree.</summary>
