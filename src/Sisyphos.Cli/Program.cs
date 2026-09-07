@@ -517,8 +517,22 @@ internal static class Program
             UseShellExecute = false,
         });
 
-        copy?.WaitForExit();
-        return copy?.ExitCode ?? 1;
+        if (copy is null)
+        {
+            Console.Error.WriteLine($"{exe} did not start.");
+            return 1;
+        }
+
+        // ⚠️ It does NOT wait for the copy, and that is the entire point rather than an
+        // optimisation. Measured 07/09/2026: waiting keeps this process alive, this process runs
+        // out of bin\Debug, and Windows locks a running process's DLLs — so the copy served
+        // happily while the build it existed to unblock still failed with
+        // "the file is locked by: sisyphos". The launcher has to leave.
+        //
+        // The copy keeps this console: it was started without redirection, so its output goes on
+        // arriving wherever this was run from.
+        Console.WriteLine($"pid {copy.Id}. This launcher is leaving so it stops locking bin.");
+        return 0;
     }
 
     private static int Serve(SisyphosHost host, SisyphosPaths paths, string[] args)
