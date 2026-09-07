@@ -46,12 +46,19 @@ public sealed record Verdict(
 /// one. A caller who wants a turn accepted has to come through here, and here refuses to accept a
 /// turn that was never measured.
 /// </remarks>
-public sealed class PairEngine(SisyphosHost host, MachineGate gate, RepoFacts repo, TimeProvider? clock = null)
+public sealed class PairEngine(
+    SisyphosHost host,
+    MachineGate gate,
+    RepoFacts repo,
+    TriageLadder? ladder = null,
+    TimeProvider? clock = null)
 {
     private readonly Lock _ledger = new();
     private readonly Dictionary<string, Dossier> _dossiers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Verdict> _verdicts = new(StringComparer.Ordinal);
+    private readonly List<Dossier> _history = [];
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly TriageLadder _ladder = ladder ?? new TriageLadder(host.Paths);
 
     /// <summary>Raised when a dossier is ready, which is the moment the supervisor is worth waking.</summary>
     public event Action<Dossier>? DossierReady;
@@ -80,7 +87,12 @@ public sealed class PairEngine(SisyphosHost host, MachineGate gate, RepoFacts re
 
         lock (_ledger)
         {
+            // 4. And the floor is worked out from what was measured, before the supervisor sees any
+            //    of it. A floor computed after the supervisor had already read the claim would be a
+            //    floor it could talk itself under.
+            dossier.Floor = _ladder.Decide(dossier, [.. _history]).Floor;
             _dossiers[turn.Id] = dossier;
+            _history.Add(dossier);
         }
 
         DossierReady?.Invoke(dossier);
@@ -121,11 +133,36 @@ public sealed class PairEngine(SisyphosHost host, MachineGate gate, RepoFacts re
     ///   the record says the acceptance went against the measurement.</item>
     /// </list>
     /// </remarks>
+    /// <summary>The floor and the model for a turn, worked out when it closed.</summary>
+    public TriageDecision TriageFor(string turnId)
+    {
+        lock (_ledger)
+        {
+            return _dossiers.TryGetValue(turnId, out var dossier)
+                ? _ladder.Decide(dossier, [.. _history.Where(d => d.Turn.Id != turnId)])
+                : new TriageDecision(Rung.Reading, [], _ladder.Models.Reading);
+        }
+    }
+
+    /// <summary>Every dossier, oldest first. What rotation and repetition are counted from.</summary>
+    public IReadOnlyList<Dossier> History()
+    {
+        lock (_ledger)
+        {
+            return [.. _history];
+        }
+    }
+
     /// <param name="turnId">The turn being judged.</param>
     /// <param name="accept">Whether it is accepted.</param>
     /// <param name="why">The supervisor's reason, verbatim. Required.</param>
     /// <param name="nextMission">What the worker does next.</param>
-    public Verdict RecordVerdict(string turnId, bool accept, string why, string nextMission)
+    /// <param name="rungUsed">
+    /// How deep the supervisor actually went. Recorded rather than assumed: the gap between the
+    /// floor it was given and the rung it spent is the number §11 asks for, and a tool that filled
+    /// this in from the floor would answer its own question.
+    /// </param>
+    public Verdict RecordVerdict(string turnId, bool accept, string why, string nextMission, Rung? rungUsed = null)
     {
         if (string.IsNullOrWhiteSpace(why))
         {
@@ -158,6 +195,11 @@ public sealed class PairEngine(SisyphosHost host, MachineGate gate, RepoFacts re
                 nextMission.Trim(),
                 againstTheGate,
                 _clock.GetUtcNow());
+
+            // ⚠️ Never lowered. The ladder is a floor, so a supervisor that says it only read the
+            // dossier on a turn that demanded an audit is recorded as having gone as deep as it was
+            // told to — the alternative is a rotation counter that a mistaken report can reset.
+            dossier.RungUsed = rungUsed is { } used && used > dossier.Floor ? used : dossier.Floor;
 
             _verdicts[turnId] = verdict;
             return verdict;

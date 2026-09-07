@@ -31,6 +31,18 @@ public sealed class Chair(ChairKind kind)
     /// </remarks>
     public Launch.ChairWindow? Window { get; internal set; }
 
+    /// <summary>
+    /// The model this chair is running, as far as SISYPHOS knows.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ "As far as SISYPHOS knows" is the honest phrasing and it is deliberate. The model is
+    /// changed by typing <c>/model</c> into the chair's window, and the operator can type there
+    /// too. So this is the last value the tool <b>asked for</b>, not a reading — and anything shown
+    /// to the operator has to say which of the two it is, or the display becomes a confident lie
+    /// the first time somebody switches by hand.
+    /// </remarks>
+    public string? Model { get; internal set; }
+
     /// <summary>Sessions that have already handed off, oldest first.</summary>
     public IReadOnlyList<Session> Retired => _retired;
 

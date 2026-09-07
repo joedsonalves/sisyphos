@@ -9,6 +9,7 @@ using Sisyphos.Core.Interviewing;
 using Sisyphos.Core.Mail;
 using Sisyphos.Core.Pair;
 using Sisyphos.Core.Quota;
+using Sisyphos.Core.Triage;
 using Sisyphos.Core.Workspace;
 
 namespace Sisyphos.Core.Bridge;
@@ -58,6 +59,7 @@ public sealed class BridgeServer : IAsyncDisposable
     private readonly Interview _interview;
     private readonly QuotaWatch _quota;
     private readonly Courier? _courier;
+    private readonly ModelSwitch? _models;
     private readonly HttpListener _listener = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
@@ -83,6 +85,7 @@ public sealed class BridgeServer : IAsyncDisposable
         Interview interview,
         QuotaWatch quota,
         Courier? courier = null,
+        ModelSwitch? models = null,
         int port = 0)
     {
         _host = host;
@@ -90,6 +93,7 @@ public sealed class BridgeServer : IAsyncDisposable
         _interview = interview;
         _quota = quota;
         _courier = courier;
+        _models = models;
 
         var previous = port == 0 ? Previous(host.Paths) : null;
 
@@ -219,6 +223,55 @@ public sealed class BridgeServer : IAsyncDisposable
 
         switch (path, request.HttpMethod)
         {
+            case ("/state", "GET"):
+                await WriteAsync(context, 200, State());
+                return;
+
+            case ("/triage", "GET"):
+            {
+                var id = request.QueryString["turn"] ?? _host.Supervisor.OpenTurn?.Id;
+                if (id is null || _engine.DossierFor(id) is not { } judged)
+                {
+                    await WriteAsync(context, 404, Refusal.Because($"No dossier for turn '{id}'."));
+                    return;
+                }
+
+                var decision = _engine.TriageFor(id);
+                await WriteAsync(context, 200, new
+                {
+                    turn = id,
+                    floor = decision.Floor.ToString(),
+                    model = decision.Model,
+                    forced = decision.Forced,
+                    because = decision.Because,
+                    flags = judged.Flags.Select(f => new { f.Name, f.Says, f.Grave }),
+                });
+
+                return;
+            }
+
+            case ("/model", "POST"):
+            {
+                var body = await ReadAsync<MissionRequest>(context);
+                if (body is null || string.IsNullOrWhiteSpace(body.Text))
+                {
+                    await WriteAsync(context, 400, Refusal.Because("Which model? Send it in `text`."));
+                    return;
+                }
+
+                var chair = Enum.TryParse<ChairKind>(body.Chair, true, out var who) ? who : ChairKind.Worker;
+                if (_models is null)
+                {
+                    _host.SetModel(chair, body.Text.Trim());
+                    await WriteAsync(context, 200, new { asked = false, model = body.Text.Trim(), said = "Recorded. No courier to type it with." });
+                    return;
+                }
+
+                var change = _models.Ensure(chair, body.Text.Trim());
+                await WriteAsync(context, 200, new { asked = change.Asked, model = change.Model, said = change.Said });
+                return;
+            }
+
             case ("/brief", "GET"):
                 await WriteAsync(context, 200, Brief(Chair(request)));
                 return;
@@ -368,7 +421,12 @@ public sealed class BridgeServer : IAsyncDisposable
                 Verdict verdict;
                 try
                 {
-                    verdict = _engine.RecordVerdict(body.TurnId, body.Accept, body.Why, body.Next ?? string.Empty);
+                    verdict = _engine.RecordVerdict(
+                        body.TurnId,
+                        body.Accept,
+                        body.Why,
+                        body.Next ?? string.Empty,
+                        Enum.TryParse<Rung>(body.Rung, true, out var rung) ? rung : null);
                 }
                 catch (Exception e) when (e is InvalidOperationException or ArgumentException)
                 {
@@ -428,6 +486,58 @@ public sealed class BridgeServer : IAsyncDisposable
                 await WriteAsync(context, 404, Refusal.Because($"No route {request.HttpMethod} {path}."));
                 return;
         }
+    }
+
+    /// <summary>
+    /// Everything the operator's live view needs, and none of it costs a token.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Every field here is something SISYPHOS watched or was told by the tool, never something a
+    /// chair was asked. Asking the pair what it is doing costs a turn; reading what was measured
+    /// costs nothing, and that is the second rule of the project rendered as an endpoint.
+    ///
+    /// The model is reported as "what the tool last asked for", because it is: the operator can
+    /// type /model into either window and SISYPHOS would not know. A display that claimed to be
+    /// reading it would be a confident lie the first time that happens.
+    /// </remarks>
+    private object State()
+    {
+        var park = _quota.Current();
+        var last = _engine.History().LastOrDefault();
+
+        return new
+        {
+            root = _host.Paths.RepositoryRoot,
+            cycle = _host.CurrentCycle,
+            parked = park is not null,
+            parkedUntil = park?.Until.ToLocalTime().ToString("f"),
+            parkedKind = park?.Kind.ToString(),
+            rotating = _host.RotationInFlight?.Chair.ToString(),
+            chairs = ((ChairKind[])[ChairKind.Supervisor, ChairKind.Worker]).Select(kind =>
+            {
+                var seat = _host.ChairFor(kind);
+                var open = seat.OpenTurn;
+
+                return new
+                {
+                    chair = kind.ToString(),
+                    session = seat.Current?.Id,
+                    modelAsked = seat.Model,
+                    window = seat.Window?.Title,
+                    turn = open?.Id,
+                    workingFor = open is null ? null : (DateTimeOffset.UtcNow - open.OpenedAt).ToString(@"hh\:mm\:ss"),
+                };
+            }),
+            lastTurn = last is null ? null : new
+            {
+                turn = last.Turn.Id,
+                chair = last.Turn.Chair.ToString(),
+                gate = last.Gate.MeasuredAnything ? (last.Gate.Passed ? "passed" : "FAILED") : "nothing measured",
+                floor = last.Floor.ToString(),
+                rungUsed = last.RungUsed.ToString(),
+                flags = last.Flags.Select(f => f.Name),
+            },
+        };
     }
 
     private object Brief(ChairKind chair)

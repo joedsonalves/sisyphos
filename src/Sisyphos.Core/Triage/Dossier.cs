@@ -46,6 +46,24 @@ public sealed record Dossier(
     public bool Contradicted => Flags.Any(f => f.Grave);
 
     /// <summary>
+    /// How deep the supervisor went, recorded when the verdict lands.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ The rung the supervisor <b>used</b>, not the floor it was given. They are different
+    /// numbers and the difference is the whole of §11's third question: a floor that is always
+    /// obeyed exactly means the ladder has become a rubber stamp, and a used rung that is always
+    /// higher means the supervisor has turned into a second worker. Recording the floor instead
+    /// would make both invisible.
+    ///
+    /// Defaults to the cheapest rung because a turn nobody judged did not get a deep look, and the
+    /// rotation counter must not be reset by one that was never read.
+    /// </remarks>
+    public Rung RungUsed { get; internal set; } = Rung.Reading;
+
+    /// <summary>The floor the ladder set, kept beside what was actually spent.</summary>
+    public Rung Floor { get; internal set; } = Rung.Reading;
+
+    /// <summary>
     /// Words that read as "this works" without a measurement behind them.
     /// </summary>
     /// <remarks>

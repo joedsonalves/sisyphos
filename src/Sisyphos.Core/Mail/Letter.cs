@@ -20,6 +20,20 @@ public enum LetterKind
     /// machine reading, and that comparison is impossible if the two arrive as one voice.
     /// </remarks>
     FromTool,
+
+    /// <summary>
+    /// A command typed at the chair's own prompt, such as <c>/model</c>.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Delivered with nothing added, and this is the one case where the tool's own text is not
+    /// labelled — because a label would break it. <c>/model sonnet</c> preceded by a bracketed note
+    /// is not a slash command any more, it is a sentence starting with a bracket, and the session
+    /// answers it in prose.
+    ///
+    /// The copy is still kept, so a command the tool sent is as auditable as anything else. What is
+    /// given up is the label, not the record.
+    /// </remarks>
+    Command,
 }
 
 /// <summary>One message from one chair to the other.</summary>
@@ -50,4 +64,7 @@ public sealed record Letter(
             $"[SISYPHOS measured, about the {From} chair, {Written:u}]" + Environment.NewLine + Body,
         _ => Body,
     };
+
+    /// <summary>True when the tool is driving the chair's own prompt rather than carrying words.</summary>
+    public bool IsCommand => Kind is LetterKind.Command;
 }

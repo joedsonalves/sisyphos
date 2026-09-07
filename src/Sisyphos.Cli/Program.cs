@@ -74,6 +74,14 @@ internal static class Program
             "turn" => CloseTurn(paths, args),
             "verdict" => GiveVerdict(paths, args),
             "quota" => Quota(paths, args),
+            "watch" => Watch.Run(paths, TimeSpan.FromSeconds(
+                int.TryParse(Argument(args, "--every"), out var seconds) && seconds > 0 ? seconds : 2)),
+            "triage" => Talk(paths, "GET", "triage" + (Argument(args, "--turn") is { } t ? "?turn=" + t : string.Empty), null),
+            "model" => Talk(paths, "POST", "model", new
+            {
+                chair = Argument(args, "--chair") ?? "worker",
+                text = Argument(args, "--to") ?? string.Empty,
+            }),
             "runbooks" => Runbooks(args),
             "runbook" => OneRunbook(args),
             "teach" => Teach(args),
@@ -337,9 +345,11 @@ internal static class Program
     private static int Serve(SisyphosPaths paths, string[] args)
     {
         var host = new SisyphosHost(paths, memory: new FileChairMemory(paths));
-        var engine = new PairEngine(host, new MachineGate(paths), new RepoFacts(paths));
+        var ladder = new TriageLadder(paths);
+        var engine = new PairEngine(host, new MachineGate(paths), new RepoFacts(paths), ladder);
         var quota = new QuotaWatch(paths);
         var courier = new Courier(host, new WindowsCourierHands());
+        var models = new ModelSwitch(host, courier);
 
         // The chairs are picked up as they are: a bridge that started after them still knows which
         // window belongs to whom, because the chair's name is on disk and the window is on screen.
@@ -352,7 +362,7 @@ internal static class Program
             }
         }
 
-        var bridge = new BridgeServer(host, engine, new Interview(paths), quota, courier);
+        var bridge = new BridgeServer(host, engine, new Interview(paths), quota, courier, models);
         bridge.Logged += Console.WriteLine;
         bridge.Start();
 
@@ -798,6 +808,9 @@ internal static class Program
               verdict --turn <id> --accept|--return
                      --why <s> [--next <s>]                     judges a turn, and delivers it
               quota  [--phrase "<what you were told>"]          parks the pair, or says if it is parked
+              watch  [--every <seconds>]                        live: who is working, on which model
+              triage [--turn <id>]                              the floor for a turn, and why
+              model  --chair <c> --to <model>                   asks that chair to switch model
               windows                                           every SISYPHOS window on screen
 
             turn, verdict, brief and quota go through the running SISYPHOS. Without one, they say

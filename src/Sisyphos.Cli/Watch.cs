@@ -1,0 +1,147 @@
+using System.Text;
+using System.Text.Json;
+
+using Sisyphos.Core.Bridge;
+using Sisyphos.Core.Workspace;
+
+namespace Sisyphos.Cli;
+
+/// <summary>
+/// The operator's live view: who is working, on which model, for how long.
+/// </summary>
+/// <remarks>
+/// ⚠️ <b>It costs nothing to run.</b> Every value on this screen was watched by the tool or told to
+/// it by the tool — process, disk, gate, clock. Not one of them is obtained by asking a chair what
+/// it is doing, because asking costs a turn and watching costs zero. That is the second rule of the
+/// project, on screen.
+///
+/// ⚠️ <b>The model line says "asked" on purpose.</b> A chair's model is changed by typing
+/// <c>/model</c> into its window, and the operator can type there too. What is shown is the last
+/// thing SISYPHOS asked for, not a reading — and a display that dropped that word would be a
+/// confident lie the first time somebody switches by hand.
+/// </remarks>
+internal static class Watch
+{
+    public static int Run(SisyphosPaths paths, TimeSpan every)
+    {
+        if (BridgeClient.Find(paths) is not { } bridge)
+        {
+            Console.Error.WriteLine("No SISYPHOS is running here. Start one with `sisyphos serve`.");
+            return 2;
+        }
+
+        using var stop = new ManualResetEventSlim();
+        Console.CancelKeyPress += (_, e) =>
+        {
+            e.Cancel = true;
+            stop.Set();
+        };
+
+        Console.WriteLine("Watching. Ctrl+C to stop.");
+
+        while (!stop.IsSet)
+        {
+            var reply = bridge.Get("state");
+
+            // ⚠️ Console.Clear() throws when output is redirected — "the handle is invalid" — and
+            // this is exactly the thing somebody pipes into head or tees to a file. Crashing the
+            // live view because nobody was watching it interactively would be the silliest possible
+            // failure for a screen whose whole job is to keep the operator informed.
+            try
+            {
+                Console.Clear();
+            }
+            catch (IOException)
+            {
+                Console.WriteLine();
+                Console.WriteLine(new string('=', 78));
+            }
+
+            Console.WriteLine(reply.Ok ? Render(reply.Body) : $"The bridge did not answer:{Environment.NewLine}{reply.Body}");
+
+            stop.Wait(every);
+        }
+
+        return 0;
+    }
+
+    private static string Render(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            var screen = new StringBuilder();
+
+            screen.AppendLine($"SISYPHOS · {Text(root, "root")}");
+            screen.AppendLine($"cycle {Text(root, "cycle")}   ·   {DateTime.Now:HH:mm:ss}");
+            screen.AppendLine(new string('─', 78));
+
+            if (root.TryGetProperty("parked", out var parked) && parked.GetBoolean())
+            {
+                screen.AppendLine($"⏸  PARKED on the allowance ({Text(root, "parkedKind")}) until {Text(root, "parkedUntil")}");
+                screen.AppendLine("   Nothing failed. The meter ran out.");
+                screen.AppendLine();
+            }
+
+            if (root.TryGetProperty("rotating", out var rotating) && rotating.ValueKind is JsonValueKind.String)
+            {
+                screen.AppendLine($"↻  the {rotating.GetString()} chair is handing off");
+                screen.AppendLine();
+            }
+
+            foreach (var chair in root.GetProperty("chairs").EnumerateArray())
+            {
+                var turn = Text(chair, "turn");
+                var working = Text(chair, "workingFor");
+
+                screen.AppendLine($"{Text(chair, "chair"),-11} {Text(chair, "session"),-14} model asked: {Text(chair, "modelAsked"),-20}");
+                screen.AppendLine(
+                    turn.Length == 0
+                        ? $"{string.Empty,-11} idle — no turn open"
+                        : $"{string.Empty,-11} ▶ {turn} · working {working}");
+                screen.AppendLine($"{string.Empty,-11} {Text(chair, "window")}");
+                screen.AppendLine();
+            }
+
+            if (root.TryGetProperty("lastTurn", out var last) && last.ValueKind is JsonValueKind.Object)
+            {
+                screen.AppendLine(new string('─', 78));
+                screen.AppendLine($"last turn  {Text(last, "turn")} ({Text(last, "chair")})");
+                screen.AppendLine($"gate       {Text(last, "gate")}");
+                screen.AppendLine($"triage     floor {Text(last, "floor")} · supervisor spent {Text(last, "rungUsed")}");
+
+                var flags = last.TryGetProperty("flags", out var f)
+                    ? string.Join(", ", f.EnumerateArray().Select(x => x.GetString()))
+                    : string.Empty;
+
+                if (flags.Length > 0)
+                {
+                    screen.AppendLine($"flags      {flags}");
+                }
+            }
+
+            screen.AppendLine();
+            screen.AppendLine("Everything above was measured or recorded by the tool. Nothing here cost a token.");
+
+            return screen.ToString();
+        }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            // A screen that cannot be drawn shows the raw answer rather than nothing: the operator
+            // is watching this to find out what is happening, and "could not render" is the one
+            // message that helps least.
+            return json;
+        }
+    }
+
+    private static string Text(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value)
+            ? value.ValueKind switch
+            {
+                JsonValueKind.String => value.GetString() ?? string.Empty,
+                JsonValueKind.Null or JsonValueKind.Undefined => string.Empty,
+                _ => value.ToString(),
+            }
+            : string.Empty;
+}

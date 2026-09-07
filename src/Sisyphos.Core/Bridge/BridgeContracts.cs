@@ -43,7 +43,12 @@ public sealed record CloseTurnResponse(
 /// <param name="Accept">Accepted, or returned for rework.</param>
 /// <param name="Why">The supervisor's reason. Required, and delivered verbatim.</param>
 /// <param name="Next">The next mission.</param>
-public sealed record VerdictRequest(string TurnId, bool Accept, string Why, string? Next);
+/// <param name="Rung">
+/// How deep the supervisor actually went: Reading, Sample, Inspection or Audit. Recorded rather
+/// than assumed, because the gap between the floor it was given and the rung it spent is the
+/// number that says whether the ladder is working or has become a rubber stamp.
+/// </param>
+public sealed record VerdictRequest(string TurnId, bool Accept, string Why, string? Next, string? Rung = null);
 
 /// <param name="Outcome">Accepted or Returned.</param>
 /// <param name="AgainstTheGate">True when an acceptance overrode a failed machine reading.</param>

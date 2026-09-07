@@ -184,7 +184,7 @@ public sealed class PairEngineTests
     private static (PairEngine Engine, TestWorkspace Space) Rig(TestWorkspace space)
     {
         var paths = space.Host.Paths;
-        return (new PairEngine(space.Host, new MachineGate(paths, new FakeClock(Noon)), new RepoFacts(paths), new FakeClock(Noon)), space);
+        return (new PairEngine(space.Host, new MachineGate(paths, new FakeClock(Noon)), new RepoFacts(paths), clock: new FakeClock(Noon)), space);
     }
 
     [Fact]
@@ -261,7 +261,7 @@ public sealed class PairEngineTests
         // A gate step that is certain to fail, so the reading is real rather than stubbed.
         new MachineGate(paths).Configure([new GateStep("build", "cmd", "/c exit 1", 1)]);
 
-        var engine = new PairEngine(space.Host, new MachineGate(paths, new FakeClock(Noon)), new RepoFacts(paths), new FakeClock(Noon));
+        var engine = new PairEngine(space.Host, new MachineGate(paths, new FakeClock(Noon)), new RepoFacts(paths), clock: new FakeClock(Noon));
         space.Host.Seat(ChairKind.Worker);
         var turn = space.Host.OpenTurn(ChairKind.Worker);
 

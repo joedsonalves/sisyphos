@@ -177,6 +177,15 @@ public sealed class SisyphosHost
         }
     }
 
+    /// <summary>Records which model a chair was asked to run.</summary>
+    public void SetModel(ChairKind kind, string model)
+    {
+        lock (_gate)
+        {
+            ChairFor(kind).Model = model;
+        }
+    }
+
     /// <summary>Forgets a chair's window. The seat stays; only the screen changed.</summary>
     public void DetachWindow(ChairKind kind)
     {
