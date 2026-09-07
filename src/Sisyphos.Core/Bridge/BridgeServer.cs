@@ -1,0 +1,565 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+using Sisyphos.Core.Interviewing;
+using Sisyphos.Core.Mail;
+using Sisyphos.Core.Pair;
+using Sisyphos.Core.Quota;
+using Sisyphos.Core.Workspace;
+
+namespace Sisyphos.Core.Bridge;
+
+/// <summary>
+/// The loopback endpoint the two chairs talk to.
+/// </summary>
+/// <remarks>
+/// HTTP rather than a pipe, for one reason that outweighs the rest: both chairs are Claude Code
+/// sessions that can already run <c>curl</c>, and neither needs a client library or a permission
+/// grant to do it.
+///
+/// It exists because a turn cannot be closed from another process any other way. The host holds the
+/// chairs, the open turns and the engine; <c>sisyphos turn</c> runs in a different process and has
+/// none of that. Without the bridge the CLI can only ever be an operator's tool, and the loop has
+/// no mouth.
+///
+/// Two things it is careful about:
+///
+/// 1. <b>It binds 127.0.0.1 only, and still requires a token.</b> The loopback bind keeps it off
+///    the network; the token keeps it away from every other process on the machine, which on a
+///    developer's box is not a small population. Compared in constant time — not because a timing
+///    attack on loopback is likely, but because writing the sloppy comparison once is how it ends
+///    up copied somewhere it matters.
+///
+/// 2. <b>Everything a chair sends is data.</b> An envelope, a question, a quota phrase: stored and
+///    rendered as text, never interpreted, never executed.
+///
+/// ⚠️ <b>http.sys answers a POST with no Content-Length itself, with 411, in HTML, before any of
+/// this code runs.</b> An agent that curls without a body gets a web page where it expected JSON
+/// and cannot even read the error. Every POST here needs a body, even an empty <c>{}</c> — it is in
+/// the CLAUDE.md so an agent reads it before curling, and it is inherited from RolloutLoud where it
+/// cost a session to work out.
+/// </remarks>
+public sealed class BridgeServer : IAsyncDisposable
+{
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    private readonly SisyphosHost _host;
+    private readonly PairEngine _engine;
+    private readonly Interview _interview;
+    private readonly QuotaWatch _quota;
+    private readonly Courier? _courier;
+    private readonly HttpListener _listener = new();
+    private readonly CancellationTokenSource _shutdown = new();
+    private readonly SemaphoreSlim _oneAtATime = new(1, 1);
+    private Task? _loop;
+
+    /// <param name="port">0 to reuse the last port if it is still free.</param>
+    /// <remarks>
+    /// ⚠️ <b>The port and the token are carried across restarts, and this project's own build rule
+    /// guarantees restarts</b> — the exe locks its DLLs, so it is killed before every compile. Both
+    /// values reach a chair as environment variables at launch, which is a snapshot: a new port
+    /// after a rebuild means a live session curling a dead address for ever, with no way to learn
+    /// the new one. RolloutLoud watched an agent notice within a minute, build itself a disk queue
+    /// so the work would not block, and start filling it for an endpoint that was never coming back.
+    ///
+    /// The cost, said out loud rather than hidden: the token outlives a single run of the process.
+    /// It already sits in <c>bridge.json</c> for anything on this machine that can read the
+    /// operator's files, so the exposure is the same readers for longer — and the alternative is a
+    /// tool that severs its own pair every time it is rebuilt.
+    /// </remarks>
+    public BridgeServer(
+        SisyphosHost host,
+        PairEngine engine,
+        Interview interview,
+        QuotaWatch quota,
+        Courier? courier = null,
+        int port = 0)
+    {
+        _host = host;
+        _engine = engine;
+        _interview = interview;
+        _quota = quota;
+        _courier = courier;
+
+        var previous = port == 0 ? Previous(host.Paths) : null;
+
+        Port = port != 0 ? port
+            : previous is { Port: > 0 } p && IsFree(p.Port) ? p.Port
+            : FreePort();
+
+        Token = previous is { } t && t.Port == Port && t.Token.Length == 64 ? t.Token : NewToken();
+        Endpoint = $"http://127.0.0.1:{Port}";
+        _listener.Prefixes.Add(Endpoint + "/");
+    }
+
+    public int Port { get; }
+
+    public string Token { get; }
+
+    public string Endpoint { get; }
+
+    public event Action<string>? Logged;
+
+    public void Start()
+    {
+        _listener.Start();
+        Publish();
+        _loop = Task.Run(AcceptAsync);
+        Logged?.Invoke($"Bridge listening on {Endpoint}");
+    }
+
+    /// <summary>
+    /// Writes the handshake so a session that was not launched by SISYPHOS still finds the bridge.
+    /// </summary>
+    /// <remarks>
+    /// The launcher sets environment variables, which covers every chair SISYPHOS opened. This
+    /// covers the rest: the operator opening a terminal by hand, and a chair whose launcher predates
+    /// the current run.
+    /// </remarks>
+    private void Publish()
+    {
+        Directory.CreateDirectory(_host.Paths.StateRoot);
+        File.WriteAllText(
+            _host.Paths.BridgeHandshakeFile,
+            JsonSerializer.Serialize(new Handshake(Endpoint, Port, Token, _host.Paths.RepositoryRoot), Json),
+            new UTF8Encoding(false));
+    }
+
+    private static Handshake? Previous(SisyphosPaths paths)
+    {
+        if (!File.Exists(paths.BridgeHandshakeFile))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<Handshake>(File.ReadAllText(paths.BridgeHandshakeFile), Json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private async Task AcceptAsync()
+    {
+        while (!_shutdown.IsCancellationRequested)
+        {
+            HttpListenerContext context;
+            try
+            {
+                context = await _listener.GetContextAsync();
+            }
+            catch (Exception e) when (e is HttpListenerException or ObjectDisposedException)
+            {
+                return;
+            }
+
+            // Fire and forget: one slow request — a gate run takes seconds — must not hold the
+            // queue for the other chair.
+            _ = Task.Run(() => HandleAsync(context));
+        }
+    }
+
+    private async Task HandleAsync(HttpListenerContext context)
+    {
+        try
+        {
+            var path = context.Request.Url?.AbsolutePath.TrimEnd('/').ToLowerInvariant() ?? string.Empty;
+
+            if (path is "/health" or "")
+            {
+                await WriteAsync(context, 200, new { ok = true, endpoint = Endpoint, root = _host.Paths.RepositoryRoot });
+                return;
+            }
+
+            if (!Authorised(context.Request))
+            {
+                // Deliberately not saying whether the token was missing or wrong.
+                await WriteAsync(context, 401, Refusal.Because("Bad or missing token."));
+                return;
+            }
+
+            // ⚠️ One at a time. Two chairs calling at once is the ordinary case, and everything
+            // below touches the host's state — closing a turn, recording a verdict, parking the
+            // pair. The host's own lock protects each step; this keeps a request from reading a
+            // state that another request is halfway through changing.
+            await _oneAtATime.WaitAsync(_shutdown.Token);
+            try
+            {
+                await RouteAsync(context, path);
+            }
+            finally
+            {
+                _oneAtATime.Release();
+            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // An agent gets a readable sentence rather than a dropped connection: a dropped one
+            // reads as "the bridge is gone" and sends it looking for another way to work.
+            await WriteAsync(context, 500, Refusal.Because(e.Message));
+        }
+    }
+
+    private async Task RouteAsync(HttpListenerContext context, string path)
+    {
+        var request = context.Request;
+
+        switch (path, request.HttpMethod)
+        {
+            case ("/brief", "GET"):
+                await WriteAsync(context, 200, Brief(Chair(request)));
+                return;
+
+            case ("/quota", "GET"):
+                await WriteAsync(context, 200, QuotaNow());
+                return;
+
+            case ("/quota", "POST"):
+            {
+                var body = await ReadAsync<QuotaRequest>(context);
+                if (body is null || string.IsNullOrWhiteSpace(body.Phrase))
+                {
+                    await WriteAsync(context, 400, Refusal.Because("Send what you were told, in `phrase`."));
+                    return;
+                }
+
+                var signal = QuotaDetector.Inspect(body.Phrase, DateTimeOffset.Now);
+                if (!signal.Exhausted)
+                {
+                    await WriteAsync(context, 200, new QuotaResponse(
+                        false, nameof(QuotaKind.None), string.Empty,
+                        "That does not read as an allowance limit, so nothing was parked. If the " +
+                        "session really is blocked, say so in your envelope."));
+                    return;
+                }
+
+                var chair = Enum.TryParse<ChairKind>(body.Chair, true, out var who) ? who : ChairKind.Worker;
+                var park = _quota.Report(signal, chair, _host.ChairFor(chair).OpenTurn?.Id);
+
+                Logged?.Invoke(_quota.Explain(park));
+                await WriteAsync(context, 200, new QuotaResponse(
+                    true, park.Kind.ToString(), park.Until.ToLocalTime().ToString("f"), _quota.Explain(park)));
+                return;
+            }
+
+            case ("/mission", "POST"):
+            {
+                // Step 1 of the cycle: the mission is what opens a turn. Opening one any other way
+                // would produce a turn nobody was told about, which the give-up detector would then
+                // close as abandoned for a session that never knew it was its move.
+                var body = await ReadAsync<MissionRequest>(context);
+                if (body is null || string.IsNullOrWhiteSpace(body.Text))
+                {
+                    await WriteAsync(context, 400, Refusal.Because("Send the mission in `text`."));
+                    return;
+                }
+
+                if (_quota.Current() is { } parked)
+                {
+                    await WriteAsync(context, 409, Refusal.Because(
+                        "The pair is parked on an allowance limit. " + _quota.Explain(parked)));
+                    return;
+                }
+
+                var to = Enum.TryParse<ChairKind>(body.Chair, true, out var target) ? target : ChairKind.Worker;
+
+                Turn turn;
+                try
+                {
+                    turn = _host.OpenTurn(to);
+                }
+                catch (InvalidOperationException e)
+                {
+                    await WriteAsync(context, 409, Refusal.Because(e.Message));
+                    return;
+                }
+
+                var from = to is ChairKind.Worker ? ChairKind.Supervisor : ChairKind.Worker;
+                var delivered = _courier?.Send(from, to, body.Text).Delivered ?? false;
+
+                await WriteAsync(context, 200, new
+                {
+                    turn = turn.Id,
+                    cycle = turn.CycleNumber,
+                    delivered,
+                });
+
+                return;
+            }
+
+            case ("/turn", "POST"):
+            {
+                var body = await ReadAsync<CloseTurnRequest>(context);
+                if (body is null)
+                {
+                    await WriteAsync(context, 400, Refusal.Because("Send the envelope as JSON. Even an empty body needs `{}`."));
+                    return;
+                }
+
+                if (string.IsNullOrWhiteSpace(body.Unsure))
+                {
+                    // ⚠️ Refused, not accepted with a warning. An envelope with nothing in --unsure
+                    // is read as "I did not think" or "I did not count", and both cost the session
+                    // in the next cycle. Better to bounce it now, while the session still has the
+                    // context to answer honestly, than to have it explained after judgement.
+                    await WriteAsync(context, 400, Refusal.Because(
+                        "`unsure` is empty. Say what you could not settle — 'none' is an answer, and " +
+                        "it is one the supervisor will weigh."));
+                    return;
+                }
+
+                var chair = Enum.TryParse<ChairKind>(body.Chair, true, out var who) ? who : ChairKind.Worker;
+                if (_host.ChairFor(chair).OpenTurn is not { } open)
+                {
+                    await WriteAsync(context, 409, Refusal.Because($"The {chair} chair has no turn open."));
+                    return;
+                }
+
+                var envelope = TurnEnvelope.From(body.Did, body.Why, body.Files, body.Claims, body.Unsure, body.Next);
+                var dossier = _engine.CloseTurn(open.Id, envelope);
+
+                await WriteAsync(context, 200, new CloseTurnResponse(
+                    dossier.Turn.Id,
+                    dossier.Turn.CycleNumber,
+                    dossier.Gate.MeasuredAnything && dossier.Gate.Passed,
+                    [.. dossier.Flags.Select(f => f.Name)],
+                    dossier.Render()));
+                return;
+            }
+
+            case ("/dossier", "GET"):
+            {
+                var id = request.QueryString["turn"];
+                var dossier = id is null ? null : _engine.DossierFor(id);
+
+                if (dossier is null)
+                {
+                    await WriteAsync(context, 404, Refusal.Because($"No dossier for turn '{id}'."));
+                    return;
+                }
+
+                await WriteAsync(context, 200, new { turn = dossier.Turn.Id, text = dossier.Render() });
+                return;
+            }
+
+            case ("/verdict", "POST"):
+            {
+                var body = await ReadAsync<VerdictRequest>(context);
+                if (body is null || string.IsNullOrWhiteSpace(body.Why))
+                {
+                    await WriteAsync(context, 400, Refusal.Because(
+                        "A verdict without a reason is a stamp. Send `why`, in your own words."));
+                    return;
+                }
+
+                Verdict verdict;
+                try
+                {
+                    verdict = _engine.RecordVerdict(body.TurnId, body.Accept, body.Why, body.Next ?? string.Empty);
+                }
+                catch (Exception e) when (e is InvalidOperationException or ArgumentException)
+                {
+                    await WriteAsync(context, 409, Refusal.Because(e.Message));
+                    return;
+                }
+
+                var text = PairEngine.RenderForTheWorker(verdict);
+                var delivered = _courier?.Send(ChairKind.Supervisor, ChairKind.Worker, text).Delivered ?? false;
+
+                await WriteAsync(context, 200, new VerdictResponse(
+                    verdict.Outcome.ToString(), verdict.AgainstTheGate, delivered, text));
+                return;
+            }
+
+            case ("/ask", "POST"):
+            {
+                var body = await ReadAsync<AskRequest>(context);
+                if (body is null ||
+                    string.IsNullOrWhiteSpace(body.Question) ||
+                    string.IsNullOrWhiteSpace(body.Why) ||
+                    string.IsNullOrWhiteSpace(body.Anyway))
+                {
+                    await WriteAsync(context, 400, Refusal.Because(
+                        "A question needs `question`, `why` (what changes with the answer) and " +
+                        "`anyway` (what you are doing without one). Asking is allowed; waiting is not."));
+                    return;
+                }
+
+                var chair = Enum.TryParse<ChairKind>(body.Chair, true, out var who) ? who : ChairKind.Worker;
+                var asked = _interview.Ask(body.Question, body.Why, body.Anyway, chair, body.Session ?? "unknown");
+
+                await WriteAsync(context, 200, new { id = asked.Id, file = _interview.File, waiting = false });
+                return;
+            }
+
+            case ("/answers", "GET"):
+            {
+                var reading = _interview.Read();
+                var fresh = _interview.NewAnswers();
+
+                if (request.QueryString["markSeen"] == "true")
+                {
+                    _interview.MarkAnswersSeen();
+                }
+
+                await WriteAsync(context, 200, new
+                {
+                    unattributed = reading.Unattributed,
+                    open = reading.Open.Count,
+                    answers = fresh.Select(a => new { id = a.Id, question = a.Title, answer = a.Answer }),
+                });
+                return;
+            }
+
+            default:
+                await WriteAsync(context, 404, Refusal.Because($"No route {request.HttpMethod} {path}."));
+                return;
+        }
+    }
+
+    private object Brief(ChairKind chair)
+    {
+        var seat = _host.ChairFor(chair);
+        var park = _quota.Current();
+
+        return new
+        {
+            chair = chair.ToString(),
+            session = seat.Current?.Id,
+            cycle = _host.CurrentCycle,
+            openTurn = seat.OpenTurn?.Id,
+            parked = park is not null,
+            parkedUntil = park?.Until.ToLocalTime().ToString("f"),
+            parkedBecause = park is null ? null : _quota.Explain(park),
+        };
+    }
+
+    private object QuotaNow()
+    {
+        var park = _quota.Current();
+        return park is null
+            ? new QuotaResponse(false, nameof(QuotaKind.None), string.Empty, "Not parked. Work.")
+            : new QuotaResponse(true, park.Kind.ToString(), park.Until.ToLocalTime().ToString("f"), _quota.Explain(park));
+    }
+
+    private static ChairKind Chair(HttpListenerRequest request) =>
+        Enum.TryParse<ChairKind>(request.QueryString["chair"], true, out var chair) ? chair : ChairKind.Worker;
+
+    private bool Authorised(HttpListenerRequest request)
+    {
+        // Loopback is checked as well as the token. Belt and braces, and cheap.
+        if (request.RemoteEndPoint is not { Address: { } address } || !IPAddress.IsLoopback(address))
+        {
+            return false;
+        }
+
+        var header = request.Headers["Authorization"];
+        var offered = header?.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) == true
+            ? header[7..].Trim()
+            : request.Headers["X-Sisyphos-Token"]?.Trim() ?? string.Empty;
+
+        return CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(offered),
+            Encoding.UTF8.GetBytes(Token));
+    }
+
+    private static async Task<T?> ReadAsync<T>(HttpListenerContext context)
+        where T : class
+    {
+        using var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8);
+        var body = await reader.ReadToEndAsync();
+
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<T>(body, Json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task WriteAsync(HttpListenerContext context, int status, object body)
+    {
+        try
+        {
+            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(body, Json));
+            context.Response.StatusCode = status;
+            context.Response.ContentType = "application/json; charset=utf-8";
+            context.Response.ContentLength64 = bytes.Length;
+            await context.Response.OutputStream.WriteAsync(bytes);
+            context.Response.Close();
+        }
+        catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or IOException)
+        {
+            // The caller hung up. Nothing to do, and nothing worth failing the server over.
+        }
+    }
+
+    private static string NewToken() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+
+    private static bool IsFree(int port)
+    {
+        try
+        {
+            using var probe = new TcpListener(IPAddress.Loopback, port);
+            probe.Start();
+            probe.Stop();
+            return true;
+        }
+        catch (SocketException)
+        {
+            return false;
+        }
+    }
+
+    private static int FreePort()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        return port;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _shutdown.CancelAsync();
+
+        try
+        {
+            _listener.Stop();
+            _listener.Close();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already closed.
+        }
+
+        if (_loop is not null)
+        {
+            await _loop;
+        }
+
+        _shutdown.Dispose();
+        _oneAtATime.Dispose();
+    }
+}

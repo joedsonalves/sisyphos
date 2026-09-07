@@ -1,11 +1,15 @@
 using Sisyphos.Core;
 using System.Text;
+using System.Text.Json;
 
 using Sisyphos.Core.Brain;
+using Sisyphos.Core.Bridge;
 using Sisyphos.Core.Delegation;
 using Sisyphos.Core.Gate;
 using Sisyphos.Core.Git;
 using Sisyphos.Core.Interviewing;
+using Sisyphos.Core.Quota;
+using Sisyphos.Core.Triage;
 using Sisyphos.Core.Machine;
 using Sisyphos.Core.Launch;
 using Sisyphos.Core.Mail;
@@ -60,6 +64,16 @@ internal static class Program
             "answered" => RecordAnswer(paths, args),
             "brain" => Brain(paths, args),
             "gate" => Gate(paths, args),
+            "serve" => Serve(paths, args),
+            "brief" => Talk(paths, "GET", "brief?chair=" + (Argument(args, "--chair") ?? "worker"), null),
+            "mission" => Talk(paths, "POST", "mission", new
+            {
+                chair = Argument(args, "--to") ?? "worker",
+                text = Argument(args, "--text") ?? string.Empty,
+            }),
+            "turn" => CloseTurn(paths, args),
+            "verdict" => GiveVerdict(paths, args),
+            "quota" => Quota(paths, args),
             "runbooks" => Runbooks(args),
             "runbook" => OneRunbook(args),
             "teach" => Teach(args),
@@ -317,6 +331,159 @@ internal static class Program
         }
 
         return reading.WasWrittenByHand ? 4 : 0;
+    }
+
+    /// <summary>Runs the bridge in this process until Ctrl+C. The window will do this later.</summary>
+    private static int Serve(SisyphosPaths paths, string[] args)
+    {
+        var host = new SisyphosHost(paths, memory: new FileChairMemory(paths));
+        var engine = new PairEngine(host, new MachineGate(paths), new RepoFacts(paths));
+        var quota = new QuotaWatch(paths);
+        var courier = new Courier(host, new WindowsCourierHands());
+
+        // The chairs are picked up as they are: a bridge that started after them still knows which
+        // window belongs to whom, because the chair's name is on disk and the window is on screen.
+        var launcher = new PairLauncher(host, new WindowsChairWindows(), new ChairLaunchPlanner(paths));
+        foreach (var kind in (ChairKind[])[ChairKind.Supervisor, ChairKind.Worker])
+        {
+            if (host.Resume(kind) is not null)
+            {
+                launcher.Adopt(kind);
+            }
+        }
+
+        var bridge = new BridgeServer(host, engine, new Interview(paths), quota, courier);
+        bridge.Logged += Console.WriteLine;
+        bridge.Start();
+
+        Console.WriteLine($"endpoint  {bridge.Endpoint}");
+        Console.WriteLine($"token     {bridge.Token[..8]}… (whole value in {paths.BridgeHandshakeFile})");
+
+        if (quota.Current() is { } parked)
+        {
+            Console.WriteLine();
+            Console.WriteLine(quota.Explain(parked));
+        }
+
+        Console.WriteLine();
+        Console.WriteLine("Ctrl+C to stop.");
+
+        using var stop = new ManualResetEventSlim();
+        Console.CancelKeyPress += (_, e) =>
+        {
+            e.Cancel = true;
+            stop.Set();
+        };
+
+        stop.Wait();
+        bridge.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        return 0;
+    }
+
+    private static int CloseTurn(SisyphosPaths paths, string[] args)
+    {
+        // ⚠️ Checked here as well as at the bridge, so the session is told before it pays for a
+        // round trip and before it has moved on. An envelope with nothing in --unsure reads as
+        // "I did not think" or "I did not count".
+        if (string.IsNullOrWhiteSpace(Argument(args, "--unsure")))
+        {
+            Console.Error.WriteLine(
+                "--unsure is empty. Say what you could not settle. \"none\" is an answer, and it is " +
+                "one the supervisor will weigh.");
+            return 1;
+        }
+
+        return Talk(paths, "POST", "turn", new
+        {
+            chair = Argument(args, "--chair") ?? Environment.GetEnvironmentVariable("SISYPHOS_CHAIR") ?? "worker",
+            did = Argument(args, "--did"),
+            why = Argument(args, "--why"),
+            files = Argument(args, "--files"),
+            claims = Argument(args, "--claims"),
+            unsure = Argument(args, "--unsure"),
+            next = Argument(args, "--next"),
+        });
+    }
+
+    private static int GiveVerdict(SisyphosPaths paths, string[] args)
+    {
+        var accept = args.Contains("--accept");
+        if (!accept && !args.Contains("--return"))
+        {
+            Console.Error.WriteLine("Say which: --accept or --return.");
+            return 1;
+        }
+
+        return Talk(paths, "POST", "verdict", new
+        {
+            turnId = Argument(args, "--turn"),
+            accept,
+            why = Argument(args, "--why"),
+            next = Argument(args, "--next"),
+        });
+    }
+
+    private static int Quota(SisyphosPaths paths, string[] args)
+    {
+        var phrase = Argument(args, "--phrase");
+        return phrase is null
+            ? Talk(paths, "GET", "quota", null)
+            : Talk(paths, "POST", "quota", new
+            {
+                phrase,
+                chair = Argument(args, "--chair") ?? Environment.GetEnvironmentVariable("SISYPHOS_CHAIR") ?? "worker",
+            });
+    }
+
+    /// <summary>Sends one call to the running SISYPHOS and prints exactly what came back.</summary>
+    private static int Talk(SisyphosPaths paths, string method, string path, object? body)
+    {
+        if (BridgeClient.Find(paths) is not { } bridge)
+        {
+            Console.Error.WriteLine(
+                "No SISYPHOS is running here. Its absence is the answer: nothing is listening, so " +
+                "there is no turn to close and no verdict to give. Start one with `sisyphos serve`.");
+            return 2;
+        }
+
+        var reply = method == "GET" ? bridge.Get(path) : bridge.Post(path, body);
+        Console.WriteLine(Readable(reply.Body));
+        return reply.Ok ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Prints the long text fields as text instead of as escaped JSON.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ The dossier is the thing a supervisor actually reads, and inside JSON it arrives with
+    /// every newline escaped and every accent turned into a code point. A supervisor asked to judge a turn
+    /// from that is being charged tokens to decode a transport format. The JSON is still printed
+    /// for everything else, because a machine reading this wants the structure.
+    /// </remarks>
+    private static string Readable(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+
+            foreach (var field in (string[])["dossier", "text", "explanation", "message"])
+            {
+                if (document.RootElement.ValueKind is JsonValueKind.Object &&
+                    document.RootElement.TryGetProperty(field, out var value) &&
+                    value.ValueKind is JsonValueKind.String &&
+                    value.GetString() is { Length: > 0 } text &&
+                    text.Contains('\n'))
+                {
+                    return text;
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Not JSON at all: print whatever came back rather than swallowing it.
+        }
+
+        return json;
     }
 
     private static int Gate(SisyphosPaths paths, string[] args)
@@ -623,10 +790,18 @@ internal static class Program
               projects [--add <dir>] [--name <s>] [--is <s>]    the projects this machine knows
               recall <project> [--note <part of a title>]       reads another project's brain
               gate   [--steps]                                  runs the machine gate, here, now
+              serve                                             runs the bridge until Ctrl+C
+              brief  [--chair <c>]                              who am I, which cycle, am I parked
+              mission --to <chair> --text <s>                   opens that chair's turn and delivers it
+              turn   --did <s> --why <s> --files <s>
+                     --claims <s> --unsure <s> --next <s>       closes my turn. --unsure is required
+              verdict --turn <id> --accept|--return
+                     --why <s> [--next <s>]                     judges a turn, and delivers it
+              quota  [--phrase "<what you were told>"]          parks the pair, or says if it is parked
               windows                                           every SISYPHOS window on screen
 
-            `turn` and `verdict` arrive with the bridge: they need the running host, and a second
-            process cannot close a turn the first one is holding.
+            turn, verdict, brief and quota go through the running SISYPHOS. Without one, they say
+            so and do nothing: no bridge means nothing is holding a turn to close.
 
             More verbs arrive with the items behind them.
             """);
