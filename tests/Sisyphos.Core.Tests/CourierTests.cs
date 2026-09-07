@@ -32,6 +32,15 @@ internal sealed class FakeHands : ICourierHands
         Sent.Add((window, text));
         return true;
     }
+
+    /// <summary>How many times submit was pressed again on text already in the box.</summary>
+    public int Submitted { get; private set; }
+
+    public bool Submit(ChairWindow window)
+    {
+        Submitted++;
+        return true;
+    }
 }
 
 public sealed class CourierTests
@@ -48,6 +57,53 @@ public sealed class CourierTests
         space.Host.AttachWindow(ChairKind.Worker, Window(ChairKind.Worker));
         space.Host.AttachWindow(ChairKind.Supervisor, Window(ChairKind.Supervisor));
         return (space.Host, new FakeHands());
+    }
+
+    [Fact]
+    public void A_letter_that_never_becomes_a_prompt_is_not_a_delivery()
+    {
+        // ⚠️ Measured 07/09/2026, on the first rotation of a real night: the successor briefing was
+        // pasted into the new chair's box and the Enter was swallowed by an app still starting up.
+        // The text sat there unsent and the handoff was recorded as complete — a successor seated,
+        // briefed on paper, having read nothing.
+        using var space = TestWorkspace.Create();
+        var (host, hands) = Seated(space);
+        var clock = new FakeClock(Noon);
+        var proof = new FakeProof();
+        var courier = new Courier(host, hands, clock) { Proof = proof, Rest = by => clock.Advance(by) };
+
+        var delivery = courier.Send(ChairKind.Supervisor, ChairKind.Worker, "your briefing");
+
+        Assert.False(delivery.Delivered);
+        Assert.Equal(courier.Submits, hands.Submitted);
+    }
+
+    [Fact]
+    public void Submit_is_pressed_again_rather_than_the_text_being_sent_twice()
+    {
+        // ⚠️ Pressing again is safe where re-pasting is not: the body is already in the box, so a
+        // second Enter either submits it or does nothing. Two pastes would be two copies of a
+        // mission, which is a chair doing the work twice.
+        using var space = TestWorkspace.Create();
+        var (host, hands) = Seated(space);
+        var clock = new FakeClock(Noon);
+        var courier = new Courier(host, hands, clock) { Proof = new FakeProof(), Rest = by => clock.Advance(by) };
+
+        courier.Send(ChairKind.Supervisor, ChairKind.Worker, "your briefing");
+
+        Assert.Single(hands.Sent);
+    }
+
+    [Fact]
+    public void A_letter_that_shows_up_as_a_prompt_is_not_pressed_again()
+    {
+        using var space = TestWorkspace.Create();
+        var (host, hands) = Seated(space);
+        var clock = new FakeClock(Noon);
+        var courier = new Courier(host, hands, clock) { Proof = new FakeProof { LandsAfter = 0 }, Rest = by => clock.Advance(by) };
+
+        Assert.True(courier.Send(ChairKind.Supervisor, ChairKind.Worker, "your briefing").Delivered);
+        Assert.Equal(0, hands.Submitted);
     }
 
     [Fact]
@@ -241,4 +297,14 @@ public sealed class CourierTests
 
         Assert.Equal(newWindow, hands.Sent.Single().Window);
     }
+}
+/// <summary>A proof the test decides for itself.</summary>
+internal sealed class FakeProof : IDeliveryProof
+{
+    /// <summary>How many times it is asked before it says the prompt arrived. -1 means never.</summary>
+    public int LandsAfter { get; set; } = -1;
+
+    public int Asked { get; private set; }
+
+    public bool Landed(ChairKind chair, DateTimeOffset after) => LandsAfter >= 0 && ++Asked > LandsAfter;
 }

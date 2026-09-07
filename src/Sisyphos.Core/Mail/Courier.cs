@@ -19,6 +19,32 @@ public interface ICourierHands
 
     /// <summary>Puts the text in, verbatim, and submits it.</summary>
     bool Send(ChairWindow window, string text);
+
+    /// <summary>Presses submit again, on text that is already sitting in the box.</summary>
+    /// <remarks>
+    /// ⚠️ Measured 07/09/2026, on the first chair rotation of a real night: the successor briefing
+    /// was pasted into the new window's prompt <b>and the Enter never landed</b>. The text sat there,
+    /// unsent, and the courier had already reported the delivery as done. A freshly opened Claude
+    /// Code is still starting up, and a several-kilobyte paste takes longer to ingest than the pause
+    /// the courier left before pressing Enter — so the keystroke arrived while the app was busy and
+    /// was swallowed.
+    ///
+    /// That is the worst possible shape for a handoff: the successor is seated, briefed on paper,
+    /// and has read nothing.
+    /// </remarks>
+    bool Submit(ChairWindow window);
+}
+
+/// <summary>Whether a letter actually reached the session, rather than the window.</summary>
+/// <remarks>
+/// ⚠️ The distinction the courier could not previously make. Keys pressed at a window is not the
+/// same claim as a prompt the session received, and reporting the first as the second is the same
+/// class of error as a chair saying its tests pass without running them.
+/// </remarks>
+public interface IDeliveryProof
+{
+    /// <summary>True when this chair's session took a new prompt after the given instant.</summary>
+    bool Landed(ChairKind chair, DateTimeOffset after);
 }
 
 /// <summary>What the courier does when the operator is at the keyboard.</summary>
@@ -176,7 +202,13 @@ public sealed class Courier(SisyphosHost host, ICourierHands hands, TimeProvider
             return new Delivery(letter, false, waited, false);
         }
 
+        var at = _clock.GetUtcNow();
         var sent = hands.Send(window, letter.Rendered);
+
+        if (sent && Proof is { } proof)
+        {
+            sent = Confirm(proof, window, letter.To, at);
+        }
 
         lock (_gate)
         {
@@ -191,6 +223,48 @@ public sealed class Courier(SisyphosHost host, ICourierHands hands, TimeProvider
         }
 
         return new Delivery(letter, sent, waited, sent && !quiet);
+    }
+
+    /// <summary>How a delivery is checked, when it can be. Null means keys pressed counts as sent.</summary>
+    public IDeliveryProof? Proof { get; init; }
+
+    /// <summary>How long to wait for a letter to show up as a prompt before pressing submit again.</summary>
+    public TimeSpan ProofPatience { get; init; } = TimeSpan.FromSeconds(8);
+
+    /// <summary>How many extra presses. Small: if three do not land, the problem is not timing.</summary>
+    public int Submits { get; init; } = 3;
+
+    /// <summary>
+    /// Watches for the letter to become a prompt, and presses submit again while it has not.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Pressing again is safe in a way that re-sending the text is not: the body is already in
+    /// the box, so a second Enter either submits it or does nothing. Re-pasting would risk two
+    /// copies of a mission, which is a chair doing the work twice.
+    /// </remarks>
+    private bool Confirm(IDeliveryProof proof, ChairWindow window, ChairKind to, DateTimeOffset at)
+    {
+        for (var attempt = 0; attempt <= Submits; attempt++)
+        {
+            var until = _clock.GetUtcNow() + ProofPatience;
+
+            while (_clock.GetUtcNow() < until)
+            {
+                if (proof.Landed(to, at))
+                {
+                    return true;
+                }
+
+                Rest(Beat);
+            }
+
+            if (attempt < Submits)
+            {
+                hands.Submit(window);
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Writes and delivers in one step. What the CLI and the engine both use.</summary>

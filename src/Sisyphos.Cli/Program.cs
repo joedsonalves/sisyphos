@@ -65,6 +65,7 @@ internal static class Program
         {
             "open" => Open(host, launcher, paths, args),
             "trust" => Trust(paths, args),
+            "submit" => Submit(host, paths, args),
             "recover" => Recover(host, paths, args),
             "close" => Close(host, launcher, args),
             "chairs" => Chairs(host, launcher, args),
@@ -275,6 +276,42 @@ internal static class Program
         }
 
         return worst;
+    }
+
+    /// <summary>
+    /// Presses submit on text already sitting in a chair's prompt.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ It never types anything. The body is already in the box, so a press either sends it or
+    /// does nothing — where re-sending the text would risk two copies of a mission, which is a chair
+    /// doing the work twice.
+    /// </remarks>
+    private static int Submit(SisyphosHost host, SisyphosPaths paths, string[] args)
+    {
+        if (Chair(args) is not { } kind)
+        {
+            return Usage();
+        }
+
+        var launcher = new PairLauncher(host, new WindowsChairWindows(), new ChairLaunchPlanner(paths), new FolderTrust());
+        if (host.Resume(kind) is null)
+        {
+            Console.Error.WriteLine($"The {kind} chair is empty.");
+            return 2;
+        }
+
+        launcher.Adopt(kind);
+
+        if (host.ChairFor(kind).Window is not { } window)
+        {
+            Console.Error.WriteLine($"The {kind} chair has no window on screen.");
+            return 2;
+        }
+
+        var pressed = new WindowsCourierHands().Submit(window);
+        Console.WriteLine(pressed ? $"Submitted whatever was in {window.Title}." : "The window would not come to the front.");
+
+        return pressed ? 0 : 3;
     }
 
     private static int Close(SisyphosHost host, PairLauncher launcher, string[] args)
@@ -545,7 +582,13 @@ internal static class Program
         var ladder = new TriageLadder(paths);
         var engine = new PairEngine(host, new MachineGate(paths), new RepoFacts(paths), ladder);
         var quota = new QuotaWatch(paths);
-        var courier = new Courier(host, new WindowsCourierHands());
+
+        // ⚠️ The courier is given a way to check its own work. Pressing keys at a window is not the
+        // same claim as a prompt the session received, and a real handoff proved the difference:
+        // the successor briefing sat unsent in the box of a chair opened seconds earlier while the
+        // rotation was recorded complete.
+        var ceiling = new CeilingWatch(host);
+        var courier = new Courier(host, new WindowsCourierHands()) { Proof = new TranscriptProof(host, ceiling) };
         var models = new ModelSwitch(host, courier);
 
         // The chairs are picked up as they are: a bridge that started after them still knows which
@@ -553,7 +596,6 @@ internal static class Program
         var launcher = new PairLauncher(host, new WindowsChairWindows(), new ChairLaunchPlanner(paths), new FolderTrust());
 
         var watch = new PairWatch(host, new RepoFacts(paths));
-        var ceiling = new CeilingWatch(host);
 
         // ⚠️ Not just Resume + Adopt, which is what this was and which is why a power cut ended the
         // night. Adopt finds a window that is still there; after a cut there is none, and the old
@@ -1527,6 +1569,7 @@ internal static class Program
               open   --chair supervisor|worker [--root <dir>]   opens the chair's window
               close  --chair supervisor|worker [--root <dir>]   closes it, by window, never by process
               trust  [--grant] [--because "<why>"]               whether Claude Code opens here without asking
+              submit --chair supervisor|worker                   presses enter on text left in its prompt
               recover [--chair supervisor|worker]                puts the pair back after a power cut
               serve  [--copy]                                    the bridge; --copy when working on SISYPHOS itself
               chairs [--root <dir>]                             what each seat holds, and where it is

@@ -96,7 +96,13 @@ public sealed partial class WindowsCourierHands : ICourierHands
         try
         {
             Press(VK_CONTROL, VK_V);
-            Thread.Sleep(120);
+
+            // ⚠️ The pause is proportional to the paste, and 120ms flat was not enough.
+            // Measured 07/09/2026: a successor briefing of several kilobytes went into the box of a
+            // freshly opened chair and the Enter after it was swallowed, because the app was still
+            // ingesting the paste — and still starting up, since a rotation's window is seconds old.
+            // The text sat in the prompt, unsent, while the courier reported it delivered.
+            Thread.Sleep(Settle(text));
             Press(VK_RETURN);
             Thread.Sleep(60);
             return true;
@@ -109,6 +115,22 @@ public sealed partial class WindowsCourierHands : ICourierHands
             }
         }
     }
+
+    /// <summary>Presses Enter on whatever is already in the box.</summary>
+    public bool Submit(ChairWindow window)
+    {
+        if (!Focus(window))
+        {
+            return false;
+        }
+
+        Press(VK_RETURN);
+        Thread.Sleep(60);
+        return true;
+    }
+
+    /// <summary>How long to let a paste settle before submitting it.</summary>
+    private static int Settle(string text) => Math.Clamp(text.Length / 4, 300, 4000);
 
     private static void Press(params ushort[] keys)
     {
