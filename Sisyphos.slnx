@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Sisyphos.App/Sisyphos.App.csproj" />
     <Project Path="src/Sisyphos.Cli/Sisyphos.Cli.csproj" />
     <Project Path="src/Sisyphos.Core/Sisyphos.Core.csproj" />
     <Project Path="src/Sisyphos.Windows/Sisyphos.Windows.csproj" />

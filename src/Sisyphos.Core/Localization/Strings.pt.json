@@ -1,0 +1,41 @@
+{
+  "app.title": "SISYPHOS",
+  "app.subtitle": "Duas cadeiras, um loop, e nenhum dos dois decidindo que funcionou.",
+
+  "chair.supervisor": "Supervisor",
+  "chair.worker": "Trabalhador",
+  "chair.empty": "vazia",
+  "chair.idle": "parada — nenhum turno aberto",
+  "chair.working": "trabalhando há {0}",
+  "chair.model": "modelo pedido",
+  "chair.open": "Abrir esta cadeira",
+  "chair.close": "Fechar esta cadeira",
+
+  "cycle.number": "Ciclo {0}",
+  "cycle.gate.passed": "o gate passou",
+  "cycle.gate.failed": "o gate FALHOU",
+  "cycle.gate.nothing": "nada foi medido",
+  "cycle.floor": "piso {0}",
+  "cycle.spent": "supervisor gastou {0}",
+
+  "quota.parked": "Parado na cota até {0}",
+  "quota.nothingFailed": "Nada falhou e ninguém desistiu — o medidor acabou.",
+
+  "journal.unpushed": "{0} commit(s) não saíram desta máquina",
+  "journal.push": "Empurrar agora",
+
+  "buttons.title": "O que o par pediu",
+  "buttons.waiting": "esperando você",
+  "buttons.run": "Rodar",
+  "buttons.refuse": "Recusar",
+  "buttons.policy": "Allowlist: {0}",
+
+  "elevation.warning": "O SISYPHOS não está elevado",
+  "elevation.explain": "As cadeiras vão abrir, e o correio janela-a-janela para elas não vai funcionar: um processo não elevado não consegue mandar entrada para um elevado. Nada vai avisar na hora — as mensagens simplesmente não chegam.",
+  "elevation.elevate": "Reiniciar elevado",
+  "elevation.anyway": "Abrir mesmo assim",
+  "elevation.cancel": "Cancelar",
+
+  "watch.free": "Tudo aqui foi medido pela ferramenta. Nada disso custou um token.",
+  "language.name": "Português"
+}

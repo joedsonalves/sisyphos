@@ -36,3 +36,8 @@ scratchpad/
 # OS
 Thumbs.db
 .DS_Store
+
+# SISYPHOS added this: SISYPHOS's own state: the bridge token in clear text, chair state, and transcripts
+# It is here rather than in .git/info/exclude because this must not be published,
+# and that has to hold for every clone and every push, not just this machine.
+/.sisyphos/

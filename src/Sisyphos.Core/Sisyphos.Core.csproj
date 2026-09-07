@@ -12,4 +12,19 @@
     <InternalsVisibleTo Include="Sisyphos.Core.Tests" />
   </ItemGroup>
 
+  <!-- WithCulture="false" and the explicit LogicalName are both load-bearing.
+
+       Strings.en.json matches MSBuild's name.culture.extension pattern ("en" is a real culture),
+       so by default it is compiled into a SATELLITE ASSEMBLY rather than into this one. The build
+       succeeds, nothing warns, GetManifestResourceStream returns null at run time, and every label
+       in the window renders as its own key. There is no error anywhere in that chain, which is why
+       it costs a debugging session every time somebody meets it — RolloutLoud's own notes say a
+       sibling project paid for it once already.
+
+       LocalizationTests.Every_table_can_actually_be_found fails if either stops loading. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Localization\Strings.en.json" WithCulture="false" LogicalName="Sisyphos.Core.Strings.en.json" />
+    <EmbeddedResource Include="Localization\Strings.pt.json" WithCulture="false" LogicalName="Sisyphos.Core.Strings.pt.json" />
+  </ItemGroup>
+
 </Project>

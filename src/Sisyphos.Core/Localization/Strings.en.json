@@ -1,0 +1,41 @@
+{
+  "app.title": "SISYPHOS",
+  "app.subtitle": "Two chairs, one loop, and nobody deciding it worked.",
+
+  "chair.supervisor": "Supervisor",
+  "chair.worker": "Worker",
+  "chair.empty": "empty",
+  "chair.idle": "idle — no turn open",
+  "chair.working": "working {0}",
+  "chair.model": "model asked",
+  "chair.open": "Open this chair",
+  "chair.close": "Close this chair",
+
+  "cycle.number": "Cycle {0}",
+  "cycle.gate.passed": "the gate passed",
+  "cycle.gate.failed": "the gate FAILED",
+  "cycle.gate.nothing": "nothing was measured",
+  "cycle.floor": "floor {0}",
+  "cycle.spent": "supervisor spent {0}",
+
+  "quota.parked": "Parked on the allowance until {0}",
+  "quota.nothingFailed": "Nothing failed and nobody gave up — the meter ran out.",
+
+  "journal.unpushed": "{0} commit(s) have not left this machine",
+  "journal.push": "Push them now",
+
+  "buttons.title": "What the pair asked for",
+  "buttons.waiting": "waiting for you",
+  "buttons.run": "Run it",
+  "buttons.refuse": "Refuse",
+  "buttons.policy": "Allowlist: {0}",
+
+  "elevation.warning": "SISYPHOS is not elevated",
+  "elevation.explain": "The chairs will open, and window-to-window mail to them will not work: a process that is not elevated cannot send input to one that is. Nothing will say so at the time — the messages simply will not arrive.",
+  "elevation.elevate": "Restart elevated",
+  "elevation.anyway": "Open anyway",
+  "elevation.cancel": "Cancel",
+
+  "watch.free": "Everything here was measured by the tool. None of it cost a token.",
+  "language.name": "English"
+}
