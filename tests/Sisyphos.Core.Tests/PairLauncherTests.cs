@@ -48,7 +48,7 @@ public sealed class PairLauncherTests
     private static (SisyphosHost Host, FakeWindows Windows, PairLauncher Launcher) Rig(TestWorkspace space)
     {
         var windows = new FakeWindows();
-        return (space.Host, windows, new PairLauncher(space.Host, windows, new ChairLaunchPlanner(space.Host.Paths)));
+        return (space.Host, windows, new PairLauncher(space.Host, windows, new ChairLaunchPlanner(space.Host.Paths), space.Trust()));
     }
 
     [Fact]
@@ -129,11 +129,11 @@ public sealed class PairLauncherTests
         var windows = new FakeWindows();
 
         var first = new SisyphosHost(paths, memory: memory);
-        new PairLauncher(first, windows, new ChairLaunchPlanner(paths))
+        new PairLauncher(first, windows, new ChairLaunchPlanner(paths), space.Trust())
             .Open(ChairKind.Worker, new Dictionary<string, string>());
 
         var second = new SisyphosHost(paths, memory: memory);
-        var launcher = new PairLauncher(second, windows, new ChairLaunchPlanner(paths));
+        var launcher = new PairLauncher(second, windows, new ChairLaunchPlanner(paths), space.Trust());
 
         Assert.Equal("worker-1", second.Resume(ChairKind.Worker)!.Id);
         Assert.Equal("SISYPHOS Worker #1", launcher.Adopt(ChairKind.Worker)!.Title);

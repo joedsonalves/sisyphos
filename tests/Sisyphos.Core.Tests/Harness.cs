@@ -1,3 +1,4 @@
+using Sisyphos.Core.Launch;
 using Sisyphos.Core.Workspace;
 
 namespace Sisyphos.Core.Tests;
@@ -47,6 +48,29 @@ internal sealed class TestWorkspace : IDisposable
 
         Directory.CreateDirectory(root);
         return new TestWorkspace(root, new SisyphosHost(new SisyphosPaths(root), clock));
+    }
+
+    /// <summary>
+    /// A Claude Code profile that already trusts this workspace.
+    /// </summary>
+    /// <remarks>
+    /// A real <c>.claude.json</c> in a throwaway home rather than a fake, for the same reason the
+    /// workspace itself is a real directory: the thing under test is whether the key SISYPHOS
+    /// writes is the key Claude Code reads, and a fake would only assert that the fake agrees with
+    /// itself.
+    /// </remarks>
+    public FolderTrust Trust(bool trusted = true)
+    {
+        var home = Path.Combine(Root, "home");
+        Directory.CreateDirectory(home);
+
+        var trust = new FolderTrust(home);
+        if (trusted)
+        {
+            trust.Grant(Host.Paths.RepositoryRoot, "the test", "so that a launch test is testing the launch");
+        }
+
+        return trust;
     }
 
     public void Dispose()

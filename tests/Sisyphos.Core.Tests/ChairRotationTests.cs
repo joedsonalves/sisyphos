@@ -36,7 +36,7 @@ public sealed class ChairRotationTests
 
         var windows = new FakeWindows();
         var hands = new FakeHands();
-        var launcher = new PairLauncher(host, windows, new ChairLaunchPlanner(paths));
+        var launcher = new PairLauncher(host, windows, new ChairLaunchPlanner(paths), space.Trust());
         var courier = new Courier(host, hands, clock);
         var engine = new PairEngine(host, new MachineGate(paths, clock), new RepoFacts(paths), clock: clock);
         var ceiling = new CeilingWatch(host);

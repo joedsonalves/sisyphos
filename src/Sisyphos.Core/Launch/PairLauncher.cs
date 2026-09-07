@@ -12,6 +12,12 @@ public enum LaunchOutcome
 
     /// <summary>A window with that title was already there. Two chairs with one name is worse than none.</summary>
     TitleAlreadyTaken,
+
+    /// <summary>
+    /// Claude Code has not been told it trusts this folder, so the session would open on a picker
+    /// instead of a prompt. Nothing was started.
+    /// </summary>
+    FolderNotTrusted,
 }
 
 /// <param name="Outcome">What happened.</param>
@@ -25,6 +31,21 @@ public sealed record LaunchResult(
     ChairWindow? Window)
 {
     public bool Opened => Outcome is LaunchOutcome.Opened;
+
+    /// <summary>What Claude Code thought of the folder, when that is why nothing opened.</summary>
+    public TrustCheck? Trust { get; init; }
+
+    /// <summary>What to tell the operator, in one line, whatever happened.</summary>
+    public string Says => Outcome switch
+    {
+        LaunchOutcome.Opened => $"{Session.WindowTitle} is on screen.",
+        LaunchOutcome.TitleAlreadyTaken =>
+            $"A window called \"{Session.WindowTitle}\" is already open. Two chairs with one name would " +
+            "leave the courier delivering to whichever it enumerated first.",
+        LaunchOutcome.FolderNotTrusted => Trust?.Says ?? "Claude Code does not trust this folder.",
+        _ => $"The terminal started and no window called \"{Session.WindowTitle}\" ever appeared. The " +
+             $"launcher it was given is at {Plan.LauncherPath}.",
+    };
 }
 
 /// <summary>
@@ -41,8 +62,15 @@ public sealed record LaunchResult(
 /// be seen. Silently un-seating it would produce a chair that looks untouched after a failure that
 /// really happened.
 /// </remarks>
-public sealed class PairLauncher(SisyphosHost host, IChairWindows windows, ChairLaunchPlanner planner)
+public sealed class PairLauncher(
+    SisyphosHost host,
+    IChairWindows windows,
+    ChairLaunchPlanner planner,
+    FolderTrust trust)
 {
+    /// <summary>What Claude Code thinks of the folder both chairs open in.</summary>
+    public TrustCheck Trust() => trust.Check(host.Paths.RepositoryRoot);
+
     /// <summary>How long to wait for a window to appear. Measured at well under a second; this is slack.</summary>
     public TimeSpan OpenTimeout { get; init; } = TimeSpan.FromSeconds(20);
 
@@ -60,6 +88,26 @@ public sealed class PairLauncher(SisyphosHost host, IChairWindows windows, Chair
     {
         var chair = host.ChairFor(kind);
         var session = chair.Current ?? host.Seat(kind);
+
+        // ⚠️ Before the launcher file is written and before anything is started. A chair opened in
+        // a folder Claude Code has not been told to trust does not open on a prompt — it opens on a
+        // picker whose highlighted answer is "No, exit", and the briefing pasted into it presses
+        // that. The window appears, so every reading says the launch worked, and the session is
+        // gone. Refusing here is the difference between a night that does not start and a night
+        // that reports itself started and did nothing.
+        var trusted = trust.Check(host.Paths.RepositoryRoot);
+        if (!trusted.Trusted)
+        {
+            return new LaunchResult(
+                LaunchOutcome.FolderNotTrusted,
+                session,
+                planner.Plan(session, new Dictionary<string, string>()),
+                null)
+            {
+                Trust = trusted,
+            };
+        }
+
         var plan = planner.Plan(
             session,
             variables,

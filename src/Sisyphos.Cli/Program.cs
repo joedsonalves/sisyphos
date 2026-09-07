@@ -57,11 +57,12 @@ internal static class Program
         var paths = SisyphosPaths.Discover(root);
         var host = new SisyphosHost(paths, memory: new FileChairMemory(paths));
         var windows = new WindowsChairWindows();
-        var launcher = new PairLauncher(host, windows, new ChairLaunchPlanner(paths));
+        var launcher = new PairLauncher(host, windows, new ChairLaunchPlanner(paths), new FolderTrust());
 
         return args[0].ToLowerInvariant() switch
         {
             "open" => Open(host, launcher, paths, args),
+            "trust" => Trust(paths, args),
             "close" => Close(host, launcher, args),
             "chairs" => Chairs(host, launcher, args),
             "say" => Say(host, launcher, args),
@@ -172,6 +173,14 @@ internal static class Program
                 Console.WriteLine($"elevated  {new WindowsElevation().IsElevatedProcess(result.Window!.Pid)}");
                 return 0;
 
+            case LaunchOutcome.FolderNotTrusted:
+                Console.Error.WriteLine(result.Says);
+                Console.Error.WriteLine();
+                Console.Error.WriteLine(
+                    "Nothing was started. A chair opened here would show a picker, not a prompt, and " +
+                    "the first thing pasted into it would press \"No, exit\".");
+                return 4;
+
             case LaunchOutcome.TitleAlreadyTaken:
                 Console.Error.WriteLine(
                     $"A window is already called '{result.Plan.Title}'. Two chairs with one name is " +
@@ -184,6 +193,50 @@ internal static class Program
                     "above is the whole truth about what was asked for — read it.");
                 return 3;
         }
+    }
+
+    /// <summary>
+    /// Shows, and on request grants, Claude Code's trust of this folder.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ A separate verb rather than something <c>open</c> fixes on the way past. The picker is a
+    /// security question Claude Code asks the operator, and answering it for them because it was in
+    /// the way is the same move as an agent editing its own charter — it is just wearing a smaller
+    /// hat. Granting is one command, it says who asked and why, and it leaves a line in
+    /// <c>.sisyphos/trust.log</c>.
+    /// </remarks>
+    private static int Trust(SisyphosPaths paths, string[] args)
+    {
+        var trust = new FolderTrust();
+        var root = paths.RepositoryRoot;
+
+        if (args.Contains("--grant"))
+        {
+            var because = Argument(args, "--because")
+                ?? "the operator pointed SISYPHOS at this folder and started the pair";
+
+            // ⚠️ Before the chairs open, never while they are running. A live Claude Code session
+            // keeps its own copy of that config and writes it back whole on its own schedule, so a
+            // grant made underneath one can simply be undone by it.
+            var granted = trust.Grant(root, who: "the operator, at the command line", because: because);
+
+            Console.WriteLine($"granted   {granted.Key}");
+            Console.WriteLine($"written   {granted.ConfigFile}");
+            Console.WriteLine($"recorded  {FolderTrust.AuditFile(root)}");
+            Console.WriteLine(granted.Says);
+
+            return granted.Trusted ? 0 : 2;
+        }
+
+        var check = trust.Check(root);
+
+        Console.WriteLine($"folder    {root}");
+        Console.WriteLine($"key       {check.Key}");
+        Console.WriteLine($"config    {check.ConfigFile}");
+        Console.WriteLine($"state     {check.State}");
+        Console.WriteLine(check.Says);
+
+        return check.Trusted ? 0 : 1;
     }
 
     private static int Close(SisyphosHost host, PairLauncher launcher, string[] args)
@@ -393,7 +446,7 @@ internal static class Program
 
         // The chairs are picked up as they are: a bridge that started after them still knows which
         // window belongs to whom, because the chair's name is on disk and the window is on screen.
-        var launcher = new PairLauncher(host, new WindowsChairWindows(), new ChairLaunchPlanner(paths));
+        var launcher = new PairLauncher(host, new WindowsChairWindows(), new ChairLaunchPlanner(paths), new FolderTrust());
 
         foreach (var kind in (ChairKind[])[ChairKind.Supervisor, ChairKind.Worker])
         {
@@ -1173,6 +1226,7 @@ internal static class Program
 
               open   --chair supervisor|worker [--root <dir>]   opens the chair's window
               close  --chair supervisor|worker [--root <dir>]   closes it, by window, never by process
+              trust  [--grant] [--because "<why>"]               whether Claude Code opens here without asking
               chairs [--root <dir>]                             what each seat holds, and where it is
               say    --to supervisor|worker --text <s> | --file <f>
                      [--from <chair>] [--tool] [--never-steal]  types it into that chair's window
