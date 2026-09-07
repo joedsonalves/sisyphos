@@ -76,6 +76,25 @@ public sealed class CeilingWatch(SisyphosHost host, Ceilings? ceilings = null)
             : _trail.Learn(chair, session, home);
     }
 
+    /// <summary>
+    /// Ties whichever chairs are still untied, both at once.
+    /// </summary>
+    /// <remarks>
+    /// Preferred over <see cref="Learn(ChairKind, string?)"/> wherever both chairs are in play: one
+    /// at a time is greedy and hands the first chair asked the earliest untied transcript, which is
+    /// how the pair ended up holding each other's files.
+    /// </remarks>
+    public void LearnBoth(string? home = null)
+    {
+        var seats = new[] { ChairKind.Supervisor, ChairKind.Worker }
+            .Select(chair => (Chair: chair, Session: host.ChairFor(chair).Current))
+            .Where(seat => seat.Session is not null && _trail.TranscriptFor(seat.Chair, seat.Session!.Id) is null)
+            .Select(seat => (seat.Chair, Session: seat.Session!))
+            .ToList();
+
+        _trail.LearnPair(seats, home);
+    }
+
     public CeilingCheck Check(ChairKind chair)
     {
         var ceiling = Ceilings.For(chair);

@@ -669,7 +669,7 @@ internal static class Program
                         // The tie between a chair and its transcript is learned here rather than at
                         // launch, because a session has no transcript until it has spoken. Cheap
                         // when there is nothing to learn, and nothing at all once it is known.
-                        ceiling.Learn(chair);
+                        ceiling.LearnBoth();
 
                         var stepped = rotation.Step(chair);
 
@@ -708,7 +708,12 @@ internal static class Program
                 return;
             }
 
-            if (felt.Wall.Exhausted && !quota.IsParked())
+            // ⚠️ Parked once per wall, not once per sweep. The notice stays in the transcript for
+            // ever, so a check that only asked "is there a wall and are we not parked" would record
+            // a fresh park every thirty seconds — and each fresh park resets the marker that says
+            // this chair has already been told the window reopened. The pair would be held still,
+            // permanently, by the machinery built to bring it back.
+            if (felt.Wall.Exhausted && (quota.Last() is not { } already || felt.WallAt > already.Since))
             {
                 var park = quota.Report(felt.Wall, chair, host.ChairFor(chair).OpenTurn?.Id);
                 Console.WriteLine($"[quota] {chair} hit a wall: {park.Phrase}. Back at {park.Until.ToLocalTime():t}.");
@@ -1093,6 +1098,43 @@ internal static class Program
     private static int SelfVerb(SisyphosPaths paths, string[] args)
     {
         var self = new SelfBuild(paths);
+        var promotion = new Promotion(paths);
+
+        // ⚠️ The new binary introducing itself, and the reason it is the smallest verb here: it runs
+        // as the FIRST thing a freshly swapped build ever does, so anything it needs is one more
+        // thing that can be broken in the build being questioned. Starting, loading Core and reading
+        // the state root is exactly the question the swap script is asking.
+        if (args.Contains("--hello"))
+        {
+            Console.WriteLine(
+                $"SISYPHOS is up, from {AppContext.BaseDirectory}, over {paths.RepositoryRoot}. " +
+                $"{self.All().Count} candidate(s) on file.");
+
+            return 0;
+        }
+
+        if (Argument(args, "--promote") is { } promote)
+        {
+            return TheOperatorMoves(args, act => promotion.Stage(promote, act), about: promote);
+        }
+
+        if (args.Contains("--swap"))
+        {
+            if (promotion.Waiting() is not { } waiting)
+            {
+                Console.Error.WriteLine(
+                    "Nothing is staged. `sisyphos self --promote <id>` is where a candidate is agreed to.");
+
+                return 2;
+            }
+
+            return TheOperatorMoves(args, promotion.Swap, about: waiting.CandidateId);
+        }
+
+        if (args.Contains("--rollback"))
+        {
+            return TheOperatorMoves(args, promotion.RollBack, about: OperatorAct.TheRollback);
+        }
 
         if (Argument(args, "--discard") is { } discard)
         {
@@ -1112,7 +1154,7 @@ internal static class Program
             if (candidate.State is CandidateState.WaitingForAClick)
             {
                 Console.WriteLine();
-                Console.WriteLine(SelfBuild.WhatPromotionMeans(candidate));
+                Console.WriteLine(promotion.HowToPromote(candidate));
             }
 
             return candidate.State is CandidateState.Failed ? 2 : 0;
@@ -1127,7 +1169,76 @@ internal static class Program
             Console.WriteLine($"{candidate.Id}  {candidate.State,-18} {candidate.Says}");
         }
 
+        if (promotion.Waiting() is { } staged)
+        {
+            Console.WriteLine();
+            Console.WriteLine($"staged: {staged.CandidateId} — {staged.Says}");
+            Console.WriteLine($"the swap is written out in {promotion.SwapScript}, and you run it.");
+        }
+
+        if (promotion.CanRollBack)
+        {
+            Console.WriteLine(
+                $"a binary is kept in {promotion.PreviousDirectory}. `self --rollback` puts it back, " +
+                "and it needs no build.");
+        }
+
         return 0;
+    }
+
+    /// <summary>
+    /// The three verbs that move a binary, and the one thing they all have in common.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ <b>Nothing promotes a candidate by itself, and this is that rule on the way in.</b> The
+    /// sentence has to be typed, it names the build being agreed to, and it is refused outright
+    /// inside a chair — a session running this is the pair promoting itself, which is the one thing
+    /// the design says never happens.
+    ///
+    /// ⚠️ And the honest part, because pretending otherwise is how this gets worse rather than
+    /// better: <b>a typed sentence is not proof that a human typed it.</b> Anything with a shell can
+    /// type. What actually holds is structural and lives in Core — no code there can make an
+    /// <see cref="OperatorAct"/>, so no automatic path reaches any of this, whatever it types. The
+    /// checks here are the ones that stop the ordinary accident; the one that stops the determined
+    /// case is that the key can only come from outside.
+    /// </remarks>
+    private static int TheOperatorMoves(string[] args, Func<OperatorAct, PromotionRecord> move, string about)
+    {
+        if (Environment.GetEnvironmentVariable("SISYPHOS_CHAIR") is { Length: > 0 } chair)
+        {
+            Console.Error.WriteLine(
+                $"This is the {chair} chair, and a chair does not promote a build. Ask for it in your " +
+                "envelope and leave it with the operator: the first time this goes wrong, it goes wrong " +
+                "by deleting the thing that would have fixed it.");
+
+            return 2;
+        }
+
+        if (Argument(args, "--i-am-the-operator") is not { } typed)
+        {
+            Console.Error.WriteLine(
+                "This moves a binary. To agree to it, add: " +
+                $"--i-am-the-operator \"{OperatorAct.PhraseFor(about)}\"");
+
+            return 2;
+        }
+
+        OperatorAct act;
+        try
+        {
+            act = OperatorAct.Typed(about, typed);
+        }
+        catch (ArgumentException e)
+        {
+            Console.Error.WriteLine(e.Message);
+            return 2;
+        }
+
+        var record = move(act);
+        Console.WriteLine($"{record.CandidateId}  {record.State}");
+        Console.WriteLine(record.Says);
+
+        return record.State is PromotionState.Failed ? 1 : 0;
     }
 
     private static int Gate(SisyphosPaths paths, string[] args)
@@ -1464,6 +1575,10 @@ internal static class Program
               identity --attach <site> --field k=v [--note <s>] the operator lends something
               identity --list | --detach <site> | --audit
               self   [--prove | --discard <id>]                 SISYPHOS working on SISYPHOS
+              self   --promote <id> --i-am-the-operator "<s>"   stages it. Nothing is swapped
+              self   --swap --i-am-the-operator "<s>"           puts the staged binary in place
+              self   --rollback --i-am-the-operator "<s>"       puts the previous one back, no build
+              self   --hello                                    the new binary introducing itself
               ran    --text "<command line>"                    tells the watch what I just ran
               watch  [--every <seconds>]                        live: who is working, on which model
               triage [--turn <id>]                              the floor for a turn, and why

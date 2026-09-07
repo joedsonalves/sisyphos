@@ -98,6 +98,14 @@ public sealed class SessionTrail(SisyphosPaths paths, TimeProvider? clock = null
         // wall-clock reads on the same machine still disagree by a second or two.
         var after = watching.SinceUtc.AddSeconds(-30);
 
+        // ⚠️ Most recently written, and only for ONE chair on its own — a chair being re-tied wants
+        // the file that is alive, because a session whose transcript forks (a resume does this)
+        // leaves a stale file behind that is older and would win on creation order.
+        //
+        // When BOTH chairs are unknown this rule is wrong and looks right: whichever chair is asked
+        // first takes whichever file spoke last, which is the other chair's about as often as its
+        // own. That case goes through LearnPair, which matches seating order to creation order
+        // instead of picking greedily.
         var appeared = Transcripts(paths.RepositoryRoot, home)
             .Where(f => f.CreationTimeUtc >= after && !taken.Contains(f.FullName))
             .OrderByDescending(f => f.LastWriteTimeUtc)
@@ -116,6 +124,52 @@ public sealed class SessionTrail(SisyphosPaths paths, TimeProvider? clock = null
         Save(all);
 
         return trail;
+    }
+
+    /// <summary>
+    /// Ties both chairs at once, matching seating order to creation order.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ <b>Together, because one at a time is wrong and looks right.</b> Measured 07/09/2026,
+    /// twice: learning per chair is greedy, so whichever chair is asked first takes the earliest
+    /// untied transcript — and the sweep asks the supervisor first, while the worker is the one that
+    /// was seated first. The two chairs came out holding each other's files, which is worse than
+    /// holding none: the ceiling then measures each chair against the other's window, and a rotation
+    /// on that reading replaces the chair that was fine.
+    ///
+    /// Sorting both sides and pairing them off is the whole fix. A session's file appears when that
+    /// session first speaks, and sessions start in the order they were opened, so creation order
+    /// follows seating order.
+    /// </remarks>
+    public void LearnPair(IReadOnlyList<(ChairKind Chair, Session Session)> seats, string? home = null)
+    {
+        if (seats.Count == 0)
+        {
+            return;
+        }
+
+        var taken = Read().Values.Select(t => t.Transcript).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var inOrder = seats.OrderBy(s => s.Session.StartedAt).ToList();
+
+        // The earliest seat sets the floor, with the same slack as a single tie: a file is created
+        // when its session first speaks, and file times and wall-clock reads disagree by a second
+        // or two on the same machine.
+        var floor = inOrder[0].Session.StartedAt.UtcDateTime.AddSeconds(-30);
+
+        var candidates = Transcripts(paths.RepositoryRoot, home)
+            .Where(f => f.CreationTimeUtc >= floor && !taken.Contains(f.FullName))
+            .OrderBy(f => f.CreationTimeUtc)
+            .ToList();
+
+        var all = Read();
+
+        foreach (var (seat, file) in inOrder.Zip(candidates))
+        {
+            StartWatching(seat.Chair, seat.Session.Id, seat.Session.StartedAt.UtcDateTime);
+            all[seat.Chair.ToString()] = new Trail(seat.Session.Id, file.FullName, _clock.GetUtcNow());
+        }
+
+        Save(all);
     }
 
     /// <summary>The transcript tied to a chair's current session, or null.</summary>

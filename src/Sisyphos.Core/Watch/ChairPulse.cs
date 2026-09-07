@@ -10,7 +10,16 @@ namespace Sisyphos.Core.Watch;
 /// <param name="LastSaid">The last thing the session said, as text.</param>
 /// <param name="Waiting">True when it asked a question and stopped, waiting for a person.</param>
 /// <param name="Wall">The quota wall it hit, if it hit one.</param>
-public sealed record Pulse(bool Measured, string LastSaid, bool Waiting, QuotaSignal Wall)
+/// <param name="WallAt">
+/// When the wall was announced.
+/// </param>
+/// <remarks>
+/// ⚠️ <c>WallAt</c> is what keeps a wall from being parked for twice. The notice stays in the
+/// transcript for ever, so every sweep goes on finding it — and a park recorded again each time
+/// resets its own "already told this chair" marker, which is a pair parked for ever by the very
+/// thing meant to bring it back.
+/// </remarks>
+public sealed record Pulse(bool Measured, string LastSaid, bool Waiting, QuotaSignal Wall, DateTimeOffset? WallAt = null)
 {
     public static Pulse None { get; } = new(false, string.Empty, false, QuotaSignal.None);
 }
@@ -52,7 +61,7 @@ public sealed class ChairPulse(SisyphosHost host, CeilingWatch ceiling)
             return Pulse.None;
         }
 
-        ceiling.Learn(chair, home);
+        ceiling.LearnBoth(home);
 
         if (ceiling.Trail.TranscriptFor(chair, session.Id) is not { } transcript)
         {
@@ -132,16 +141,19 @@ public sealed class ChairPulse(SisyphosHost host, CeilingWatch ceiling)
         // 14:00 means 11:50 TOMORROW, because that is the next time it is 11:50. One stale line
         // would park the pair for a day, and the park would look perfectly well reasoned.
         var wall = QuotaSignal.None;
+        DateTimeOffset? wallAt = null;
+
         for (var i = said.Count - 1; i >= 0; i--)
         {
             wall = QuotaDetector.Inspect(said[i].Text, said[i].At);
             if (wall.Exhausted)
             {
+                wallAt = said[i].At;
                 break;
             }
         }
 
-        return new Pulse(true, lastSaid, asked, wall);
+        return new Pulse(true, lastSaid, asked, wall, wallAt);
     }
 
     /// <summary>When the line was written, as the transcript recorded it.</summary>
