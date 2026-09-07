@@ -85,7 +85,14 @@ public sealed class SessionTrail(SisyphosPaths paths, TimeProvider? clock = null
 
         // The first call for a session records when the watching began; later ones use it. That is
         // what lets the tie be retried until the session speaks, without keeping anything in memory.
-        var watching = StartWatching(chair, session.Id);
+        //
+        // ⚠️ The anchor falls back to when the SESSION was seated, not to now. Measured 07/09/2026:
+        // the chairs were opened by one process and served by another, so the serving process only
+        // began watching two minutes later — after the worker had already spoken. Every transcript
+        // was then "too old" to be its own, the tie was never made, and the ceiling for that chair
+        // could never fire. It failed safe and it failed permanently, which is the combination that
+        // does not announce itself.
+        var watching = StartWatching(chair, session.Id, session.StartedAt.UtcDateTime);
 
         // A little slack: the file is created when the session first speaks, and file times and
         // wall-clock reads on the same machine still disagree by a second or two.
@@ -132,7 +139,7 @@ public sealed class SessionTrail(SisyphosPaths paths, TimeProvider? clock = null
 
     private string WatchFile => Path.Combine(paths.StateRoot, "transcript-watch.json");
 
-    private Watching StartWatching(ChairKind chair, string sessionId)
+    private Watching StartWatching(ChairKind chair, string sessionId, DateTime? seatedAt = null)
     {
         var all = ReadWatching();
 
@@ -142,7 +149,9 @@ public sealed class SessionTrail(SisyphosPaths paths, TimeProvider? clock = null
             return already;
         }
 
-        var fresh = new Watching(sessionId, DateTime.UtcNow);
+        // Seating is an OS-clock instant too — it is stamped by whichever process opened the chair
+        // and read back off disk — so this stays inside the filesystem's frame of reference.
+        var fresh = new Watching(sessionId, seatedAt ?? DateTime.UtcNow);
         all[chair.ToString()] = fresh;
 
         Directory.CreateDirectory(paths.StateRoot);

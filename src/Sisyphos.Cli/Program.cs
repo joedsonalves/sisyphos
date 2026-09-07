@@ -692,6 +692,86 @@ internal static class Program
 
         // The sweep is the cheap half of the second rule: it runs for ever, costs nothing, and only
         // speaks when a wire is touched for the first time in a turn.
+        var pulse = new ChairPulse(host, ceiling);
+
+        // ⚠️ What a chair cannot report about itself, read from its own transcript.
+        //
+        // Measured 07/09/2026: both chairs hit the account's rolling limit at 08:26, were told the
+        // window reset at 11:50, and at 13:57 the tool still said "Not parked. Work." with a turn
+        // open for 5h44m. Nothing was broken — the wall was simply expected to arrive through the
+        // bridge, from a session that by definition can no longer run a command.
+        void Feel(ChairKind chair)
+        {
+            var felt = pulse.Read(chair);
+            if (!felt.Measured)
+            {
+                return;
+            }
+
+            if (felt.Wall.Exhausted && !quota.IsParked())
+            {
+                var park = quota.Report(felt.Wall, chair, host.ChairFor(chair).OpenTurn?.Id);
+                Console.WriteLine($"[quota] {chair} hit a wall: {park.Phrase}. Back at {park.Until.ToLocalTime():t}.");
+                return;
+            }
+
+            // ⚠️ Coming back is an act, not the absence of one. The park expiring changes nothing on
+            // its own: the session is sitting at a prompt it stopped answering hours ago, and the
+            // window reopening is invisible from in there. Somebody has to say go, and the only
+            // somebody awake is the tool.
+            if (Returned(chair) is { } back)
+            {
+                Console.WriteLine($"[quota] {chair}: {back}");
+                return;
+            }
+
+            if (felt.Waiting)
+            {
+                // ⚠️ Not a nudge and not a suggestion. A chair that asks and waits has handed the
+                // decision to somebody who is asleep, and that is the one thing this product exists
+                // to remove. It is told, as a measured fact, that nobody is coming.
+                Console.WriteLine($"[waiting] {chair} asked a question and stopped.");
+                courier.Send(
+                    chair,
+                    chair,
+                    "You asked a question and stopped. Nobody is in the room, and nobody will answer " +
+                    "it tonight." + Environment.NewLine + Environment.NewLine +
+                    "Asking is allowed; waiting is not. Record the question with `sisyphos ask`, take " +
+                    "your best decision now, and say in your next observation that you took it without " +
+                    "an answer. A prompt that waits hands the night to somebody who is asleep." +
+                    Environment.NewLine + Environment.NewLine +
+                    "If you were mid-turn, close it with `sisyphos turn` when you get there.",
+                    LetterKind.FromTool);
+            }
+        }
+
+        string? Returned(ChairKind chair)
+        {
+            var park = quota.Last();
+            if (park is null || !park.Over(DateTimeOffset.Now) || quota.AlreadyBack(chair))
+            {
+                return null;
+            }
+
+            quota.CameBack(chair);
+            courier.Send(
+                chair,
+                chair,
+                $"The allowance window has reopened. It closed at {park.Since.ToLocalTime():g} with " +
+                $"\"{park.Phrase}\" and reopened at {park.Until.ToLocalTime():g}." +
+                Environment.NewLine + Environment.NewLine +
+                (park.OpenTurnId is { } turn
+                    ? $"Turn {turn} was open when it closed and is still yours. Pick it up where you left " +
+                      "it — re-read what you were part-way through rather than trusting what you remember " +
+                      "it said, because hours have passed in a window that cannot see them."
+                    : "No turn was open. Carry on with the mission you were given.") +
+                Environment.NewLine + Environment.NewLine +
+                "Nothing was lost and nothing was undone.",
+                LetterKind.FromTool);
+
+            return $"the window reopened; it has been told to carry on.";
+        }
+
         using var sweeping = new Timer(
             _ =>
             {
@@ -700,6 +780,7 @@ internal static class Program
                     try
                     {
                         watch.Sweep(chair);
+                        Feel(chair);
                     }
                     catch (Exception e) when (e is IOException or InvalidOperationException)
                     {

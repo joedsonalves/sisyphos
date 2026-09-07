@@ -67,7 +67,16 @@ public static class QuotaDetector
 
         (QuotaKind.RollingWindow, @"\d+-hour limit reached"),
         (QuotaKind.RollingWindow, @"usage limit reached"),
-        (QuotaKind.RollingWindow, @"you'?ve (hit|reached) your (usage |rate )?limit"),
+        // ⚠️ Any word between "your" and "limit", not a list of the ones I had thought of.
+        // Measured 07/09/2026 on a real wall: Claude Code said "You've hit your session limit —
+        // resets 11:50am", and the pattern that named "usage" and "rate" matched none of it. Both
+        // chairs stood dead against a wall the tool reported as "Not parked. Work." for five and a
+        // half hours, and the reset it could have read came and went two hours before I looked.
+        //
+        // A detector that only recognises the wordings someone remembered is a detector that fails
+        // exactly when the wording changes — which is the one event it exists for.
+        (QuotaKind.RollingWindow, @"you'?ve (hit|reached) your ([\w-]+ )?limit"),
+        (QuotaKind.RollingWindow, @"(session|usage) limit (reached|exceeded)"),
         (QuotaKind.RollingWindow, @"limite de uso atingido"),
         (QuotaKind.RollingWindow, @"l[ií]mite de uso alcanzado"),
 

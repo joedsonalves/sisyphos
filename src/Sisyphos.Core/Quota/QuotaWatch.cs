@@ -76,6 +76,77 @@ public sealed class QuotaWatch(SisyphosPaths paths, TimeProvider? clock = null)
     public bool IsParked() => Current() is not null;
 
     /// <summary>
+    /// The last park recorded, whether or not it is still in force.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Needed because the interesting moment is the one <see cref="Current"/> hides: the park has
+    /// just expired. Nothing happens at that moment on its own — the session is still sitting at a
+    /// prompt it stopped answering hours ago, and a window reopening is invisible from in there. To
+    /// say "carry on, and here is the turn you still owe" the tool has to still know what the park
+    /// was, after it stopped being one.
+    /// </remarks>
+    public Park? Last()
+    {
+        if (!System.IO.File.Exists(File))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<Park>(System.IO.File.ReadAllText(File));
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private string ReturnedFile => Path.Combine(paths.StateRoot, "quota-returned.json");
+
+    /// <summary>Whether this chair has already been told that this park is over.</summary>
+    /// <remarks>
+    /// Keyed on when the park started, so a later wall tells the chair again. Without it the sweep
+    /// would say "the window has reopened, carry on" every thirty seconds, for ever — and a chair
+    /// being told to restart twice a minute is a chair that never finishes a thought.
+    /// </remarks>
+    public bool AlreadyBack(ChairKind chair) =>
+        Last() is { } park && Returned().TryGetValue(chair.ToString(), out var told) && told == park.Since;
+
+    public void CameBack(ChairKind chair)
+    {
+        if (Last() is not { } park)
+        {
+            return;
+        }
+
+        var all = Returned();
+        all[chair.ToString()] = park.Since;
+
+        Directory.CreateDirectory(paths.StateRoot);
+        System.IO.File.WriteAllText(ReturnedFile, JsonSerializer.Serialize(all, Json));
+    }
+
+    private Dictionary<string, DateTimeOffset> Returned()
+    {
+        if (!System.IO.File.Exists(ReturnedFile))
+        {
+            return new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<Dictionary<string, DateTimeOffset>>(
+                System.IO.File.ReadAllText(ReturnedFile), Json)
+                ?? new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        }
+        catch (JsonException)
+        {
+            return new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>
     /// Records that the allowance ran out, and for how long.
     /// </summary>
     /// <remarks>
