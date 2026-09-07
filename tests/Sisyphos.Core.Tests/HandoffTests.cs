@@ -139,11 +139,19 @@ public sealed class HandoffTests
         var watch = new CeilingWatch(space.Host);
         var home = Path.Combine(space.Root, "home");
 
-        Tie(watch, session, home, "{\"input_tokens\":10,\"cache_read_input_tokens\":100000}");
+        var transcript = Tie(watch, session, home, "{\"input_tokens\":10,\"cache_read_input_tokens\":100000}");
         Assert.False(watch.Check(ChairKind.Worker).Reached);
         Assert.InRange(watch.Check(ChairKind.Worker).Fullness, 0.39, 0.41);
 
-        Tie(watch, session, home, "{\"input_tokens\":10,\"cache_read_input_tokens\":260000}");
+        // ⚠️ The SAME file, with another line in it, and that correction matters more than it looks.
+        // A window fills by the session going on talking, never by a second transcript appearing —
+        // and the tie is to the file that showed up when this session started, so a new file would
+        // belong to somebody else. Writing one here used to pass by accident, back when the tie
+        // followed whichever file was written last.
+        File.AppendAllLines(
+            transcript,
+            ["""{"type":"assistant","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":260000}}}"""]);
+
         var reached = watch.Check(ChairKind.Worker);
 
         Assert.True(reached.Reached);
@@ -173,6 +181,41 @@ public sealed class HandoffTests
     }
 
     [Fact]
+    public void The_pair_is_tied_together_so_the_chairs_cannot_end_up_holding_each_others_files()
+    {
+        // ⚠️ Tying one chair at a time is greedy, and it looks right. Whichever chair is asked first
+        // takes the earliest untied transcript — and the sweep asks the supervisor first, while the
+        // worker is the one that was seated first. The two came out holding each other's files,
+        // which is worse than holding none: each ceiling then measures the other chair's window, and
+        // a rotation fired on that reading replaces the chair that was fine.
+        using var space = TestWorkspace.Create();
+        var worker = space.Host.Seat(ChairKind.Worker);
+        var supervisor = space.Host.Seat(ChairKind.Supervisor);
+
+        var watch = new CeilingWatch(space.Host);
+        var home = Path.Combine(space.Root, "home");
+        var folder = ContextMeter.FolderFor(space.Host.Paths.RepositoryRoot, home);
+
+        // The worker sat down first, so the worker's transcript is the one created first. The
+        // stamps are set by hand because two files written in the same instant have no order at
+        // all, and the order is the entire thing under test.
+        var workers = Transcript(folder, "{\"input_tokens\":10,\"cache_read_input_tokens\":1000}");
+        var supervisors = Transcript(folder, "{\"input_tokens\":10,\"cache_read_input_tokens\":900000}");
+
+        File.SetCreationTimeUtc(workers, DateTime.UtcNow);
+        File.SetCreationTimeUtc(supervisors, DateTime.UtcNow.AddSeconds(20));
+
+        watch.LearnBoth(home);
+
+        Assert.Equal(workers, watch.Trail.TranscriptFor(ChairKind.Worker, worker.Id));
+        Assert.Equal(supervisors, watch.Trail.TranscriptFor(ChairKind.Supervisor, supervisor.Id));
+
+        // And the readings follow, which is the part that decides whether a chair is rotated.
+        Assert.Equal(1010, watch.Check(ChairKind.Worker).Reading.Window);
+        Assert.True(watch.Check(ChairKind.Supervisor).Reached);
+    }
+
+    [Fact]
     public void A_tie_from_a_previous_session_is_no_tie_at_all()
     {
         // Otherwise a successor would be measured against the window of the session it replaced,
@@ -196,10 +239,13 @@ public sealed class HandoffTests
     /// than by writing the tie file directly — a fixture that writes the answer tests nothing about
     /// how the answer is reached.
     /// </remarks>
-    private static void Tie(CeilingWatch watch, Session session, string home, string usage)
+    /// <returns>The transcript the chair was tied to, so a test can go on writing into it.</returns>
+    private static string Tie(CeilingWatch watch, Session session, string home, string usage)
     {
-        Transcript(ContextMeter.FolderFor(watch.ProjectRoot, home), usage);
+        var file = Transcript(ContextMeter.FolderFor(watch.ProjectRoot, home), usage);
         watch.Trail.Learn(session.Chair, session, home);
+
+        return file;
     }
 
 
