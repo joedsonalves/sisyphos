@@ -22,13 +22,20 @@ public enum TurnState
 /// </remarks>
 public sealed class Turn
 {
-    internal Turn(string id, ChairKind chair, int cycleNumber, string sessionId, DateTimeOffset openedAt)
+    internal Turn(
+        string id,
+        ChairKind chair,
+        int cycleNumber,
+        string sessionId,
+        DateTimeOffset openedAt,
+        string? openedAtCommit = null)
     {
         Id = id;
         Chair = chair;
         CycleNumber = cycleNumber;
         SessionId = sessionId;
         OpenedAt = openedAt;
+        OpenedAtCommit = openedAtCommit;
     }
 
     public string Id { get; }
@@ -58,6 +65,23 @@ public sealed class Turn
         !string.Equals(ClosedBySessionId, SessionId, StringComparison.Ordinal);
 
     public DateTimeOffset OpenedAt { get; }
+
+    /// <summary>
+    /// Where HEAD was when this turn opened, so what the turn did can be measured against it.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ <b>Without this, a turn that commits its work looks like a turn that did nothing.</b>
+    /// What the tool measured used to be whatever was dirty when the turn closed, and that answer
+    /// is only right if work stays uncommitted until the end. The rule in this project is the
+    /// opposite -- one commit per delivered item, written as the item lands -- so a session that
+    /// committed cleanly left an empty tree behind and was reported as having changed no files at
+    /// all, while its envelope named eight. Measured on t0001-worker, 07/09/2026: the whole turn
+    /// came back <c>claimed-but-unchanged</c>, which is the shape of a session caught lying.
+    ///
+    /// Null when nobody could tell -- no repository, or git did not answer. A null base reads as
+    /// "measure the working tree", which is the old behaviour and the honest fallback.
+    /// </remarks>
+    public string? OpenedAtCommit { get; }
 
     public TurnState State { get; internal set; } = TurnState.Open;
 

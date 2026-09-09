@@ -87,7 +87,17 @@ public sealed class FileChairMemory(SisyphosPaths paths) : IChairMemory
 
     private string ProgressFile => Path.Combine(paths.ChairsDirectory, "progress.json");
 
-    private sealed record OpenMove(string Id, int CycleNumber, string SessionId, string OpenedAt);
+    /// <param name="OpenedAtCommit">
+    /// Where HEAD was when the turn opened. Null in a record written before this field existed, and
+    /// that reads as "unknown", never as "no commits" -- an older open turn recovered after a power
+    /// cut falls back to measuring the working tree, which is what it would have done anyway.
+    /// </param>
+    private sealed record OpenMove(
+        string Id,
+        int CycleNumber,
+        string SessionId,
+        string OpenedAt,
+        string? OpenedAtCommit = null);
 
     public void RecordOpenTurn(Turn turn)
     {
@@ -95,7 +105,12 @@ public sealed class FileChairMemory(SisyphosPaths paths) : IChairMemory
         File.WriteAllText(
             OpenTurnFile(turn.Chair),
             JsonSerializer.Serialize(
-                new OpenMove(turn.Id, turn.CycleNumber, turn.SessionId, turn.OpenedAt.ToString("O")),
+                new OpenMove(
+                    turn.Id,
+                    turn.CycleNumber,
+                    turn.SessionId,
+                    turn.OpenedAt.ToString("O"),
+                    turn.OpenedAtCommit),
                 Options));
     }
 
@@ -128,7 +143,7 @@ public sealed class FileChairMemory(SisyphosPaths paths) : IChairMemory
             }
 
             var opened = DateTimeOffset.TryParse(move.OpenedAt, out var parsed) ? parsed : DateTimeOffset.MinValue;
-            return new Turn(move.Id, chair, move.CycleNumber, move.SessionId, opened);
+            return new Turn(move.Id, chair, move.CycleNumber, move.SessionId, opened, move.OpenedAtCommit);
         }
         catch (JsonException)
         {

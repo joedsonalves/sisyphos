@@ -80,7 +80,10 @@ public sealed class PairEngine(
 
         // 2. Then the machine measures. Neither chair is running at this moment.
         var reading = gate.Run();
-        var changes = repo.Read();
+        // Measured from where HEAD was when the turn opened, so work that was committed during the
+        // turn is counted. Reading the working tree alone reported a clean committing turn as
+        // having changed nothing at all.
+        var changes = repo.Read(turn.OpenedAtCommit);
 
         // 3. Then the facts and the claims are put side by side, kept apart.
         var dossier = Dossier.Compose(turn, envelope, reading, changes);

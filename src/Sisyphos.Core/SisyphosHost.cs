@@ -254,7 +254,7 @@ public sealed class SisyphosHost
     }
 
     /// <summary>Opens a chair's move in the current cycle.</summary>
-    public Turn OpenTurn(ChairKind kind)
+    public Turn OpenTurn(ChairKind kind, string? atCommit = null)
     {
         lock (_gate)
         {
@@ -280,7 +280,8 @@ public sealed class SisyphosHost
                 kind,
                 _cycle,
                 session.Id,
-                _clock.GetUtcNow());
+                _clock.GetUtcNow(),
+                atCommit);
 
             _turns[turn.Id] = turn;
             chair.OpenTurn = turn;
