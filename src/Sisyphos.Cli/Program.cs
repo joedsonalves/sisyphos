@@ -63,6 +63,7 @@ internal static class Program
 
         return args[0].ToLowerInvariant() switch
         {
+            "start" => Start(host, launcher, paths, args),
             "open" => Open(host, launcher, paths, args),
             "trust" => Trust(paths, args),
             "submit" => Submit(host, paths, args),
@@ -573,7 +574,7 @@ internal static class Program
         return 0;
     }
 
-    private static int Serve(SisyphosHost host, SisyphosPaths paths, string[] args)
+    private static int Serve(SisyphosHost host, SisyphosPaths paths, string[] args, string? firstMission = null)
     {
         if (args.Contains("--copy"))
         {
@@ -702,6 +703,11 @@ internal static class Program
         {
             Console.WriteLine();
             Console.WriteLine(quota.Explain(parked));
+        }
+
+        if (!string.IsNullOrWhiteSpace(firstMission))
+        {
+            HandOutTheFirstMission(host, engine, courier, paths, firstMission);
         }
 
         Console.WriteLine();
@@ -1584,6 +1590,8 @@ internal static class Program
             """
             sisyphos — the pair's hands and mouth.
 
+              start  --text "<what you want done>"             the whole night, in one command
+                     [--root <dir>] [--ask-me]                 --ask-me keeps buttons waiting for you
               open   --chair supervisor|worker [--root <dir>]   opens the chair's window
               close  --chair supervisor|worker [--root <dir>]   closes it, by window, never by process
               trust  [--grant] [--because "<why>"]               whether Claude Code opens here without asking
@@ -1746,5 +1754,139 @@ internal static class Program
 
     private static int? Number(string[] args, string name) =>
         int.TryParse(Argument(args, name)?.Replace("_", string.Empty).Replace(",", string.Empty), out var n) ? n : null;
+
+
+    /// <summary>
+    /// One command: prepare the folder, open both chairs, hand out the first mission, and stay up.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ The whole point is that there is nothing after it. Everything this does was already
+    /// possible in seven commands across two terminals, and six of those seven asked the operator
+    /// about something they had no opinion on. A loop built to remove the human from the night
+    /// cannot need the human to assemble it.
+    ///
+    /// It is safe to run again on a folder that already has a pair: every preparation step is
+    /// idempotent, chairs already seated are adopted rather than replaced, and a charter already in
+    /// force is left exactly alone.
+    /// </remarks>
+    private static int Start(SisyphosHost host, PairLauncher launcher, SisyphosPaths paths, string[] args)
+    {
+        var objective = Argument(args, "--text") ?? Argument(args, "--do") ?? string.Empty;
+
+        Console.WriteLine($"project   {paths.RepositoryRoot}");
+
+        foreach (var step in new StandingStart(paths).Prepare(objective, handsOff: !args.Contains("--ask-me")))
+        {
+            Console.WriteLine($"{step.Name,-10}{(step.Done ? "set" : "kept")}  {step.Says}");
+        }
+
+        if (!new CharterStore(paths).Read().Exists)
+        {
+            Console.Error.WriteLine();
+            Console.Error.WriteLine(
+                "There is no charter and nothing to seed one from. Say what you want done: " +
+                "`sisyphos start --text \"finish the project\"`.");
+            return 2;
+        }
+
+        // ⚠️ Before the chairs, never after. A chair that opens while its own model is still being
+        // worked out is a chair on the operator's default, and the only fix from there is typing
+        // /model into a window that has already started charging for the wrong one.
+        Console.WriteLine();
+        foreach (var chair in (ChairKind[])[ChairKind.Worker, ChairKind.Supervisor])
+        {
+            var seated = launcher.Adopt(chair);
+            if (seated is not null)
+            {
+                Console.WriteLine($"{chair,-11}kept  {seated}");
+                continue;
+            }
+
+            var opened = launcher.Open(
+                chair,
+                new Dictionary<string, string>
+                {
+                    ["SISYPHOS_CHAIR"] = chair.ToString().ToLowerInvariant(),
+                    ["SISYPHOS_ROOT"] = paths.RepositoryRoot,
+                },
+                ChairLaunchPlanner.CommandFor(ModelFor(paths, chair)));
+
+            if (opened.Outcome is not LaunchOutcome.Opened)
+            {
+                Console.Error.WriteLine($"{chair,-11}FAILED  {opened.Says}");
+                return 4;
+            }
+
+            Console.WriteLine($"{chair,-11}open  {opened.Window}");
+        }
+
+        return Serve(host, paths, args, firstMission: objective);
+    }
+
+    /// <summary>
+    /// Gets the opening assignment into the worker, waiting for the session to exist first.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ <b>A freshly opened chair cannot be proved to have received anything.</b> The courier
+    /// confirms a letter by finding a new prompt in the session's transcript, and a session that has
+    /// never spoken has no transcript at all -- so on the very first delivery the proof can only
+    /// ever say "not yet", the courier exhausts its patience, and it reports delivered:false for a
+    /// paste that may well have landed. Measured on EMBERWAKE, 09/09/2026, twice.
+    ///
+    /// Re-sending is not the answer: the courier re-presses Enter on doubt, which is harmless, but
+    /// re-pasting a whole briefing is not. So this waits for the session to be there before saying
+    /// anything, and then says it once.
+    ///
+    /// The wait ends on whichever comes first -- a transcript appearing, or the patience running
+    /// out. The timeout is not a guess about Claude Code's start-up so much as the point past which
+    /// waiting longer stops being cheaper than trying.
+    /// </remarks>
+    private static void HandOutTheFirstMission(
+        SisyphosHost host,
+        PairEngine engine,
+        Courier courier,
+        SisyphosPaths paths,
+        string mission)
+    {
+        if (host.Resume(ChairKind.Worker) is null)
+        {
+            Console.Error.WriteLine("[first] No worker is seated, so there is nobody to give the first mission to.");
+            return;
+        }
+
+        if (host.ChairFor(ChairKind.Worker).OpenTurn is { } already)
+        {
+            Console.WriteLine($"[first] {already.Id} is already open; the mission was not repeated.");
+            return;
+        }
+
+        var ceiling = new CeilingWatch(host);
+        var waited = TimeSpan.Zero;
+        var patience = TimeSpan.FromSeconds(120);
+        var every = TimeSpan.FromSeconds(5);
+
+        Console.WriteLine("[first] waiting for the worker session to come up...");
+
+        while (waited < patience)
+        {
+            ceiling.LearnBoth();
+            if (ceiling.Trail.TranscriptFor(ChairKind.Worker, host.ChairFor(ChairKind.Worker).Current!.Id) is not null)
+            {
+                break;
+            }
+
+            Thread.Sleep(every);
+            waited += every;
+        }
+
+        var turn = host.OpenTurn(ChairKind.Worker, new RepoFacts(paths).Head());
+        var delivered = courier.Send(ChairKind.Supervisor, ChairKind.Worker, mission);
+
+        Console.WriteLine(delivered.Delivered
+            ? $"[first] {turn.Id} delivered after {waited.TotalSeconds:F0}s of waiting. The loop is running."
+            : $"[first] {turn.Id} was typed into the worker's window, and the transcript did not confirm it " +
+              $"within the courier's patience. Look at the window: if the text is sitting in the prompt box " +
+              $"unsent, press Enter once. If it is not there at all, `sisyphos say --to worker` is the retry.");
+    }
 
 }

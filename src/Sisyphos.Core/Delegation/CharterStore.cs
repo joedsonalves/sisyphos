@@ -74,8 +74,15 @@ public sealed class CharterStore(SisyphosPaths paths)
     }
 
     /// <summary>Writes the charter, always with the clauses as code has them.</summary>
-    public void Write(Charter charter) =>
+    public void Write(Charter charter)
+    {
+        // ⚠️ The directory, first. Everything else that writes here runs after something has already
+        // made it, so this only ever failed on the one path that matters most: `sisyphos start` on a
+        // folder that Claude Code ALREADY trusts, where granting trust does nothing and therefore
+        // does not create the state root in passing. That is every restart.
+        Directory.CreateDirectory(paths.StateRoot);
         File.WriteAllText(paths.CharterFile, charter.Render(), new UTF8Encoding(false));
+    }
 
     /// <summary>Writes the seed charter if there is none. Returns what is now in force.</summary>
     public Charter EnsureSeeded(string objective)
