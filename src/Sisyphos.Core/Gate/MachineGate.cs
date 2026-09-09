@@ -152,6 +152,17 @@ public sealed class MachineGate(SisyphosPaths paths, TimeProvider? clock = null)
     {
         var root = paths.RepositoryRoot;
 
+        // ⚠️ Unity is asked about FIRST, and the order is the point rather than a preference. Unity
+        // regenerates a .csproj per assembly definition every time the editor opens, so a Unity
+        // project that has been opened once looks exactly like a .NET solution to the check below —
+        // and the gate would then run `dotnet build` over generated files, pass, and report a
+        // measurement for a game nobody compiled. That is the failure this whole file exists to
+        // prevent, arriving through the detector instead of through a chair.
+        if (Unity(root) is { Count: > 0 } unity)
+        {
+            return unity;
+        }
+
         if (Directory.EnumerateFiles(root, "*.slnx").Any() ||
             Directory.EnumerateFiles(root, "*.sln").Any() ||
             Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories).Any())
@@ -178,5 +189,88 @@ public sealed class MachineGate(SisyphosPaths paths, TimeProvider? clock = null)
         }
 
         return [];
+    }
+
+    /// <summary>
+    /// The gate for a Unity project: the editor, headless, running the test framework.
+    /// </summary>
+    /// <remarks>
+    /// Measured on EMBERWAKE with Unity 6000.0.83f1 on 09/09/2026: EditMode returned 0 over 12
+    /// tests in 24 s, PlayMode returned 0 over 1 test in 9 s, both with a warm Library. The editor
+    /// returns 2 when a test fails and 3 when the run itself could not start, so a non-zero exit is
+    /// already the reading this gate wants — and a compile error arrives the same way, because the
+    /// editor cannot enter the test run without building the assemblies first.
+    ///
+    /// ⚠️ <b>Batchmode refuses to start while the editor has the project open</b>, on the lock in
+    /// <c>Temp/UnityLockfile</c>. That is exit 3, reported as a failed gate — honest, but it reads
+    /// like broken code rather than a held lock, so the tail of the log is what tells them apart.
+    ///
+    /// ⚠️ The timeout is generous because a COLD Library is not the 24 s measured above: a first
+    /// import after a clean checkout reimports every asset, and cutting that off would report a
+    /// failure for a project that merely had nothing cached.
+    /// </remarks>
+    private static IReadOnlyList<GateStep> Unity(string root)
+    {
+        var project = new[] { root, Path.Combine(root, "game"), Path.Combine(root, "Unity") }
+            .FirstOrDefault(candidate =>
+                File.Exists(Path.Combine(candidate, "ProjectSettings", "ProjectVersion.txt")) &&
+                Directory.Exists(Path.Combine(candidate, "Assets")));
+
+        if (project is null || UnityEditor(project) is not { } editor)
+        {
+            return [];
+        }
+
+        var state = Path.Combine(root, ".sisyphos");
+
+        // Quoted: this machine's projects live under "MEU PROJETOS - PROGRAMAS", and an unquoted
+        // path with a space reaches the editor as a project path that does not exist — which it
+        // reports as a licence error rather than as a bad argument.
+        //
+        // ⚠️ No -quit. With -runTests the editor already leaves when the run ends, and adding -quit
+        // races it: the editor can quit before the tests have run and return 0 for nothing.
+        string Run(string platform)
+        {
+            var file = platform.ToLowerInvariant();
+            return $"-batchmode -nographics -projectPath \"{project}\" -runTests -testPlatform {platform} " +
+                   $"-testResults \"{Path.Combine(state, $"unity-{file}.xml")}\" " +
+                   $"-logFile \"{Path.Combine(state, $"unity-{file}.log")}\"";
+        }
+
+        return
+        [
+            new GateStep("unity editmode", editor, Run("EditMode"), TimeoutMinutes: 45),
+            new GateStep("unity playmode", editor, Run("PlayMode"), TimeoutMinutes: 45),
+        ];
+    }
+
+    /// <summary>The editor matching the version the project pins, out of the Hub's installs.</summary>
+    /// <remarks>
+    /// The exact version, never "the newest installed". Unity upgrades a project's assets on open
+    /// and does not put them back, so a gate that reached for a newer editor would rewrite the
+    /// operator's project as a side effect of measuring it.
+    /// </remarks>
+    private static string? UnityEditor(string project)
+    {
+        var pin = Path.Combine(project, "ProjectSettings", "ProjectVersion.txt");
+
+        var version = File.ReadLines(pin)
+            .Select(line => line.Split("m_EditorVersion:"))
+            .Where(parts => parts.Length == 2)
+            .Select(parts => parts[1].Trim())
+            .FirstOrDefault();
+
+        if (string.IsNullOrWhiteSpace(version))
+        {
+            return null;
+        }
+
+        var hub = Environment.GetEnvironmentVariable("UNITY_HUB_EDITORS")
+            ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                "Unity", "Hub", "Editor");
+
+        var exe = Path.Combine(hub, version, "Editor", "Unity.exe");
+        return File.Exists(exe) ? exe : null;
     }
 }
