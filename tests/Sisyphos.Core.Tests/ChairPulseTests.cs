@@ -189,7 +189,12 @@ public sealed class ChairPulseTests
             ChairKind.Worker,
             "t0001-worker");
 
-        clock.Advance(TimeSpan.FromHours(6));
+        // ⚠️ Advanced past the park rather than by a fixed six hours. "11:50am" is the operator's
+        // local time, so how far away it is depends on the zone this test runs in — and pinning six
+        // hours quietly asserted that the tool reads the clock as UTC, which is the bug that left a
+        // real pair parked twenty hours past its reset. What is under test here is that an expired
+        // park stays readable, not how long it lasted.
+        clock.Advance(quota.Last()!.Until - clock.GetUtcNow() + TimeSpan.FromHours(1));
 
         Assert.Null(quota.Current());
         Assert.Equal("t0001-worker", quota.Last()!.OpenTurnId);

@@ -180,7 +180,10 @@ public static class QuotaDetector
 
         if (weekday.Success && DayOf(weekday.Groups[1].Value) is { } day)
         {
-            var ahead = ((int)day - (int)now.DayOfWeek + 7) % 7;
+            // Local, for the same reason the clock below is: the weekday in the message is the
+            // operator's weekday, and near midnight UTC and local do not agree on which day it is.
+            var here = now.ToLocalTime();
+            var ahead = ((int)day - (int)here.DayOfWeek + 7) % 7;
 
             // ⚠️ "Resets on Monday" said ON a Monday means later today, not in seven days. Reading
             // it as a full week was a live bug: the pair parks until Monday 00:02, wakes, hits the
@@ -190,7 +193,9 @@ public static class QuotaDetector
             //
             // Unknown is the honest answer here: it says today and does not say when, so the blind
             // weekly wait applies and the loop tries again in hours rather than days.
-            return ahead == 0 ? null : now.Date.AddDays(ahead);
+            return ahead == 0
+                ? null
+                : new DateTimeOffset(here.Date.AddDays(ahead), here.Offset);
         }
 
         // "resets at 3pm", "resets 10:30pm", "will reset at 14:00" — the common shape.
@@ -222,7 +227,25 @@ public static class QuotaDetector
             return null;
         }
 
-        var candidate = new DateTimeOffset(now.Year, now.Month, now.Day, hour, minute, 0, now.Offset);
+        // ⚠️ <b>The clock in a quota message is the OPERATOR'S local time, never UTC.</b> Claude
+        // Code prints it in the machine's zone and often names the zone outright -- the wall that
+        // caught this said "resets 9am (America/Sao_Paulo)".
+        //
+        // This used to build the candidate on now.Offset, so it was right only when the caller
+        // happened to pass a local `now`. QuotaWatch.Report passes _clock.GetUtcNow(), and the two
+        // errors compounded: 9am became 09:00Z, which in Sao Paulo is 06:00; and 09:00Z was already
+        // behind the 10:11Z the wall was read at, so the "said at 4pm about 3pm means tomorrow" rule
+        // pushed it a further day out.
+        //
+        // Measured on EMBERWAKE, 09/09/2026: the allowance came back at 09:00 local and the park was
+        // written until 2026-09-10T09:02:00+00:00 -- tomorrow 06:02 local, twenty hours late. The
+        // pair sat dead against a wall that had already lifted, which is the exact failure the park
+        // was built to prevent, arriving through the clock instead of through the detector.
+        //
+        // Local first, then compared as an instant: DateTimeOffset comparison is absolute, so the
+        // "already past" test below stays correct whatever zone either side is expressed in.
+        var local = now.ToLocalTime();
+        var candidate = new DateTimeOffset(local.Year, local.Month, local.Day, hour, minute, 0, local.Offset);
 
         // "resets at 3pm" said at 4pm means tomorrow. Reading it as today computes a negative wait
         // and sends the chair straight back into the wall.
