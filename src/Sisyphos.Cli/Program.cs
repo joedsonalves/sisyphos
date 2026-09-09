@@ -165,7 +165,7 @@ internal static class Program
                 ["SISYPHOS_CHAIR"] = kind.ToString().ToLowerInvariant(),
                 ["SISYPHOS_ROOT"] = paths.RepositoryRoot,
             },
-            Argument(args, "--command"));
+            Argument(args, "--command") ?? ChairLaunchPlanner.CommandFor(ModelFor(paths, kind)));
 
         Console.WriteLine($"session   {result.Session.Id}");
         Console.WriteLine($"title     {result.Plan.Title}");
@@ -652,7 +652,7 @@ internal static class Program
                 // Seated if empty, for the same reason a mission seats the worker: being woken IS
                 // the supervisor's mission, and refusing because nobody had sat down yet would make
                 // the loop depend on an order the operator has to arrange by hand.
-                _ = host.ChairFor(ChairKind.Supervisor).Current ?? host.Seat(ChairKind.Supervisor);
+                _ = host.Resume(ChairKind.Supervisor) ?? host.Seat(ChairKind.Supervisor);
                 host.OpenTurn(ChairKind.Supervisor, new RepoFacts(paths).Head());
             }
             catch (InvalidOperationException)
@@ -1719,6 +1719,29 @@ internal static class Program
         }
 
         return 0;
+    }
+
+    /// <summary>The model this chair opens on, out of the plan in force.</summary>
+    /// <remarks>
+    /// The worker gets its own. The supervisor gets the SHALLOW rung's model, because a supervisor
+    /// starts by reading a dossier, and the ladder moves it up before the deep work if the turn
+    /// earns it -- opening on the expensive one would buy audit prices for every cheap read.
+    ///
+    /// An unreadable pair.json opens on the built-in default rather than refusing. `serve` already
+    /// refuses on that file, loudly, and refusing here as well would mean a broken settings file
+    /// costs the operator the ability to open a window and look.
+    /// </remarks>
+    private static string ModelFor(SisyphosPaths paths, ChairKind chair)
+    {
+        try
+        {
+            var models = PairConfig.Read(paths).Models;
+            return chair is ChairKind.Worker ? models.Worker : models.Reading;
+        }
+        catch (PairConfigUnreadable)
+        {
+            return chair is ChairKind.Worker ? ModelPlan.Default.Worker : ModelPlan.Default.Reading;
+        }
     }
 
     private static int? Number(string[] args, string name) =>

@@ -560,7 +560,20 @@ public sealed class BridgeServer : IAsyncDisposable
                 // a cycle, and refusing the first step because nobody had sat down yet makes the
                 // bridge usable only after the launcher has run — which is exactly backwards for a
                 // headless run, a restarted tool, or a chair the operator opened by hand.
-                _ = _host.ChairFor(to).Current ?? _host.Seat(to);
+                //
+                // ⚠️ Resume BEFORE Seat, and the order is the whole of it. Chair.Current is this
+                // process's memory, and the bridge is almost never the process that opened the
+                // chair -- `sisyphos open` runs, seats worker-1, writes it to disk and exits. A
+                // bridge that only consulted its own memory found an empty seat and called Seat,
+                // which is documented as being for the FIRST session only, and got worker-2: a
+                // successor invented for a chair whose predecessor was never retired and whose
+                // note was never collected.
+                //
+                // Every instrument then said fine. The turn opened, the cycle number advanced, and
+                // the courier went looking for "SISYPHOS Worker #2" while the live window on screen
+                // said #1. Every delivery failed for a pair that was up and healthy.
+                // Measured on EMBERWAKE, 09/09/2026.
+                _ = _host.Resume(to) ?? _host.Seat(to);
 
                 Turn turn;
                 try
@@ -728,7 +741,7 @@ public sealed class BridgeServer : IAsyncDisposable
                 {
                     try
                     {
-                        _ = _host.Worker.Current ?? _host.Seat(ChairKind.Worker);
+                        _ = _host.Resume(ChairKind.Worker) ?? _host.Seat(ChairKind.Worker);
                         var next = _host.OpenTurn(ChairKind.Worker, _facts.Head());
                         _watch.MissionGiven(ChairKind.Worker, verdict.NextMission);
                         opened = next.Id;

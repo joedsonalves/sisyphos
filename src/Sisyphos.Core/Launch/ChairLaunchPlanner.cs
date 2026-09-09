@@ -18,6 +18,31 @@ public sealed class ChairLaunchPlanner(SisyphosPaths paths)
     /// <summary>What a chair actually runs. Every approval prompt off, which is why the button is red.</summary>
     public const string DefaultCommand = "claude --dangerously-skip-permissions";
 
+    /// <summary>The same command, opening on a named model.</summary>
+    /// <remarks>
+    /// ⚠️ <b>A chair has to OPEN on its model, not be corrected onto it.</b> Without the flag,
+    /// <c>claude</c> starts on whatever the operator last saved as their own default, and SISYPHOS
+    /// only ever corrected that by typing <c>/model</c> at the prompt afterwards -- which happens on
+    /// the first mission, so a chair that has been opened but not yet given work is on the wrong
+    /// model, and a chair whose first delivery fails stays there.
+    ///
+    /// Caught by the operator on 09/09/2026, watching two chairs open on opus with pair.json asking
+    /// for sonnet in the bridge that opened them. Nothing reported a problem: the plan was in force,
+    /// the windows were up, and the number the tool believed was simply not the number on screen.
+    ///
+    /// ⚠️ The model is filtered the same way the title is, and for the same reason: it reaches
+    /// <c>cmd.exe</c>, which has no escape worth trusting. A name that filters to nothing gets the
+    /// plain command rather than a mangled flag -- <c>claude --model ""</c> would refuse to start,
+    /// and a chair that never starts is worse than a chair on the wrong model.
+    /// </remarks>
+    public static string CommandFor(string? model)
+    {
+        var kept = new string([.. (model ?? string.Empty)
+            .Where(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.' or '_')]);
+
+        return kept.Length == 0 ? DefaultCommand : $"{DefaultCommand} --model {kept}";
+    }
+
     /// <summary>
     /// Where the tool's own executable lives, put on the chair's PATH.
     /// </summary>
