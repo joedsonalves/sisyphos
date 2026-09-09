@@ -64,8 +64,12 @@ public sealed class BridgeServer : IAsyncDisposable
     private readonly QuotaWatch _quota;
     private readonly Courier? _courier;
     private readonly ModelSwitch? _models;
+    private readonly string? _workerModel;
     private readonly RepoJournal _journal;
     private readonly PairWatch _watch;
+
+    /// <summary>Used to stamp an opening turn with where HEAD was, so the close can measure from it.</summary>
+    private readonly RepoFacts _facts;
     private readonly ButtonBoard _buttons;
     private readonly ChairRotation? _rotation;
     private readonly CeilingWatch _ceiling;
@@ -100,6 +104,7 @@ public sealed class BridgeServer : IAsyncDisposable
         ButtonBoard? buttons = null,
         ChairRotation? rotation = null,
         CeilingWatch? ceiling = null,
+        string? workerModel = null,
         int port = 0)
     {
         _host = host;
@@ -108,8 +113,10 @@ public sealed class BridgeServer : IAsyncDisposable
         _quota = quota;
         _courier = courier;
         _models = models;
+        _workerModel = workerModel;
         _journal = journal ?? new RepoJournal(host.Paths);
-        _watch = watch ?? new PairWatch(host, new RepoFacts(host.Paths));
+        _facts = new RepoFacts(host.Paths);
+        _watch = watch ?? new PairWatch(host, _facts);
         _buttons = buttons ?? new ButtonBoard(host.Paths);
         _rotation = rotation;
         _ceiling = ceiling ?? new CeilingWatch(host);
@@ -558,7 +565,7 @@ public sealed class BridgeServer : IAsyncDisposable
                 Turn turn;
                 try
                 {
-                    turn = _host.OpenTurn(to);
+                    turn = _host.OpenTurn(to, _facts.Head());
                 }
                 catch (InvalidOperationException e)
                 {
@@ -570,6 +577,24 @@ public sealed class BridgeServer : IAsyncDisposable
                 // against. It also clears the wires from the previous turn: the same silence in two
                 // consecutive turns is two events, not one.
                 _watch.MissionGiven(to, body.Text);
+
+                // ⚠️ The worker is put on its model HERE, before the mission is typed, for the same
+                // reason the supervisor is put on its rung's model before the dossier: whichever
+                // session reads the assignment is the one being paid for, and switching afterwards
+                // buys the expensive model for the half of the work already done.
+                //
+                // ⚠️ Until this was here, ModelPlan.Worker was declared and never read — the worker
+                // ran on whatever the operator last left in that window, and the plan quietly
+                // described a chair nobody was configuring. Ensure is a no-op when the chair is
+                // already believed to be on that model, so the prompt cache survives the common case.
+                if (to is ChairKind.Worker && _models is not null && _workerModel is { Length: > 0 } wanted)
+                {
+                    var put = _models.Ensure(to, wanted);
+                    if (put.Asked)
+                    {
+                        Logged?.Invoke(put.Said);
+                    }
+                }
 
                 var from = to is ChairKind.Worker ? ChairKind.Supervisor : ChairKind.Worker;
                 var delivered = _courier?.Send(from, to, body.Text).Delivered ?? false;
@@ -704,7 +729,7 @@ public sealed class BridgeServer : IAsyncDisposable
                     try
                     {
                         _ = _host.Worker.Current ?? _host.Seat(ChairKind.Worker);
-                        var next = _host.OpenTurn(ChairKind.Worker);
+                        var next = _host.OpenTurn(ChairKind.Worker, _facts.Head());
                         _watch.MissionGiven(ChairKind.Worker, verdict.NextMission);
                         opened = next.Id;
                     }

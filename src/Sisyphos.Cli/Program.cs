@@ -124,6 +124,7 @@ internal static class Program
             "runbooks" => Runbooks(args),
             "runbook" => OneRunbook(args),
             "teach" => Teach(args),
+            "pair" => Pair(paths, args),
             "projects" => Projects(paths, args),
             "recall" => Recall(args),
             "amend" => Amend(paths, args),
@@ -579,7 +580,22 @@ internal static class Program
             return ServeFromACopy(paths, args);
         }
 
-        var ladder = new TriageLadder(paths);
+        // ⚠️ Read before anything is started, and a bad one stops the bridge from coming up at all.
+        // Falling back to the defaults would run the pair on numbers the operator believes they
+        // replaced — the same shape as the empty gate that reports a pass, one file over.
+        PairConfig config;
+        try
+        {
+            config = PairConfig.Read(paths);
+        }
+        catch (PairConfigUnreadable e)
+        {
+            Console.Error.WriteLine(e.Message);
+            Console.Error.WriteLine("Fix it or delete it. Deleting it means the built-in defaults, which are printed by `sisyphos pair`.");
+            return 4;
+        }
+
+        var ladder = new TriageLadder(paths, config.Models);
         var engine = new PairEngine(host, new MachineGate(paths), new RepoFacts(paths), ladder);
         var quota = new QuotaWatch(paths);
 
@@ -587,7 +603,7 @@ internal static class Program
         // same claim as a prompt the session received, and a real handoff proved the difference:
         // the successor briefing sat unsent in the box of a chair opened seconds earlier while the
         // rotation was recorded complete.
-        var ceiling = new CeilingWatch(host);
+        var ceiling = new CeilingWatch(host, config.Ceilings);
         var courier = new Courier(host, new WindowsCourierHands()) { Proof = new TranscriptProof(host, ceiling) };
         var models = new ModelSwitch(host, courier);
 
@@ -611,7 +627,7 @@ internal static class Program
         var rotation = new ChairRotation(host, ceiling, launcher, courier, engine, new RepoFacts(paths), paths);
         var bridge = new BridgeServer(
             host, engine, new Interview(paths), quota, courier, models, new RepoJournal(paths), watch,
-            new ButtonBoard(paths), rotation, ceiling);
+            new ButtonBoard(paths), rotation, ceiling, config.Models.Worker);
 
         // ⚠️ This is the link that closes the cycle, and it was missing until the very end: the
         // engine raised DossierReady and nothing listened, so the supervisor was never woken by
@@ -637,7 +653,7 @@ internal static class Program
                 // the supervisor's mission, and refusing because nobody had sat down yet would make
                 // the loop depend on an order the operator has to arrange by hand.
                 _ = host.ChairFor(ChairKind.Supervisor).Current ?? host.Seat(ChairKind.Supervisor);
-                host.OpenTurn(ChairKind.Supervisor);
+                host.OpenTurn(ChairKind.Supervisor, new RepoFacts(paths).Head());
             }
             catch (InvalidOperationException)
             {
@@ -677,6 +693,8 @@ internal static class Program
             Console.WriteLine($"!  {protectedNow}");
         }
 
+        Console.WriteLine(config.Render());
+        Console.WriteLine();
         Console.WriteLine($"endpoint  {bridge.Endpoint}");
         Console.WriteLine($"token     {bridge.Token[..8]}… (whole value in {paths.BridgeHandshakeFile})");
 
@@ -1626,6 +1644,9 @@ internal static class Program
               watch  [--every <seconds>]                        live: who is working, on which model
               triage [--turn <id>]                              the floor for a turn, and why
               model  --chair <c> --to <model>                   asks that chair to switch model
+              pair   [--ceiling <n>] [--model <m>] [--write]  the ceiling and the model plan
+                     [--supervisor-ceiling <n>] [--worker-ceiling <n>]
+                     [--worker-model <m>] [--reading/--sample/--inspection/--audit <m>]
               windows                                           every SISYPHOS window on screen
 
             turn, verdict, brief and quota go through the running SISYPHOS. Without one, they say
@@ -1636,4 +1657,71 @@ internal static class Program
 
         return 1;
     }
+
+    /// <summary>Shows the ceiling and the model plan in force, and writes them down.</summary>
+    /// <remarks>
+    /// ⚠️ <c>--write</c> writes the WHOLE file, defaults included, rather than only the keys asked
+    /// for. A partial file would be read back with the missing keys on the built-in defaults, and
+    /// the operator would be reading a file that does not say what is actually in force — which is
+    /// the one thing a settings file has to do.
+    /// </remarks>
+    private static int Pair(SisyphosPaths paths, string[] args)
+    {
+        PairConfig current;
+        try
+        {
+            current = PairConfig.Read(paths);
+        }
+        catch (PairConfigUnreadable e)
+        {
+            Console.Error.WriteLine(e.Message);
+            return 4;
+        }
+
+        var wanted = current with
+        {
+            Ceilings = new Ceilings(
+                Supervisor: Number(args, "--supervisor-ceiling") ?? Number(args, "--ceiling") ?? current.Ceilings.Supervisor,
+                Worker: Number(args, "--worker-ceiling") ?? Number(args, "--ceiling") ?? current.Ceilings.Worker),
+            Models = new ModelPlan(
+                Reading: Argument(args, "--reading") ?? Argument(args, "--model") ?? current.Models.Reading,
+                Sample: Argument(args, "--sample") ?? Argument(args, "--model") ?? current.Models.Sample,
+                Inspection: Argument(args, "--inspection") ?? Argument(args, "--model") ?? current.Models.Inspection,
+                Audit: Argument(args, "--audit") ?? Argument(args, "--model") ?? current.Models.Audit,
+                Worker: Argument(args, "--worker-model") ?? Argument(args, "--model") ?? current.Models.Worker),
+        };
+
+        if (args.Contains("--write"))
+        {
+            wanted.Write(paths);
+            Console.WriteLine($"written   {paths.PairFile}");
+        }
+        else if (wanted != current)
+        {
+            Console.Error.WriteLine("Nothing was written. Add --write to save these.");
+        }
+
+        Console.WriteLine(wanted.Render());
+
+        if (!File.Exists(paths.PairFile))
+        {
+            Console.WriteLine();
+            Console.WriteLine("No pair.json here, so these are the built-in defaults.");
+        }
+
+        // ⚠️ Said out loud because a running bridge holds what it read at startup. An operator who
+        // edits the ceiling and watches the chair rotate at the old number would reasonably
+        // conclude the setting does not work.
+        if (File.Exists(paths.BridgeHandshakeFile))
+        {
+            Console.WriteLine();
+            Console.WriteLine("A bridge is running. It read this at startup and keeps what it read — restart it to pick this up.");
+        }
+
+        return 0;
+    }
+
+    private static int? Number(string[] args, string name) =>
+        int.TryParse(Argument(args, name)?.Replace("_", string.Empty).Replace(",", string.Empty), out var n) ? n : null;
+
 }

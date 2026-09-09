@@ -57,6 +57,13 @@ public sealed class SisyphosPaths
     /// <summary>Which buttons an agent may invoke by itself. Absent means none.</summary>
     public string AllowlistFile => Path.Combine(StateRoot, "allowlist.json");
 
+    /// <summary>The ceiling each chair rotates at, and which model pays for which rung.</summary>
+    /// <remarks>
+    /// Absent means the built-in defaults, which is the ordinary case. Present and unreadable is
+    /// refused rather than ignored: see <c>PairConfig</c> for why that direction is the safe one.
+    /// </remarks>
+    public string PairFile => Path.Combine(StateRoot, "pair.json");
+
     /// <summary>Port and token of the running bridge. Its absence means nothing is running.</summary>
     public string BridgeHandshakeFile => Path.Combine(StateRoot, "bridge.json");
 
