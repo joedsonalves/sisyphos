@@ -122,6 +122,28 @@ public sealed class ProjectBrain(SisyphosPaths paths)
         map.AppendLine("Read the note that covers what you are about to touch. Update it in the same delivery.");
         map.AppendLine();
 
+        // ⚠️ The notes sitting loose at the top of the vault, BEFORE the foldered ones. A vault
+        // with no subfolders at all is an ordinary Obsidian vault, and until this was here the map
+        // of one came out empty — the heading, the instruction to read the note covering the area,
+        // and then nothing. Measured on EMBERWAKE, 09/09/2026: sixteen notes holding the entire
+        // design of the game, and `sisyphos brain` listed none of them. The pair would have opened
+        // its first turn believing the project had no memory to consult.
+        var loose = Directory.GetFiles(vault.Directory, "*.md")
+            .Select(Path.GetFileNameWithoutExtension)
+            .OrderBy(n => n, StringComparer.Ordinal)
+            .ToArray();
+
+        if (loose.Length > 0)
+        {
+            map.AppendLine($"--- {Path.GetFileName(vault.Directory)} ({loose.Length}) ---");
+            foreach (var note in loose)
+            {
+                map.AppendLine($"  - {note}");
+            }
+
+            map.AppendLine();
+        }
+
         foreach (var folder in Directory.EnumerateDirectories(vault.Directory).OrderBy(d => d, StringComparer.Ordinal))
         {
             var name = Path.GetFileName(folder);
