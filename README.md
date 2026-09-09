@@ -11,9 +11,6 @@ does not.
 > *Il faut imaginer Sisyphe heureux.* The boulder never reaches the top. The point of this tool is
 > not to get it there — it is that nobody has to be awake to push it again.
 
-**Status: design settled, nothing built yet.** This repository currently holds the shape of the
-thing. The build order is in the design document.
-
 ## Why two
 
 I already built [RolloutLoud](https://github.com/joedsonalves/rolloutloud), which fixed the agent
@@ -62,6 +59,264 @@ depends on the supervisor happening to feel suspicious.
 - .NET 10 SDK
 - Windows Terminal (`wt.exe`) — falls back to the legacy console, and says so
 - Claude Code on `PATH`
+
+---
+
+# Running it
+
+## Build it, and know which of the two binaries you want
+
+```powershell
+dotnet build
+```
+
+That produces **two executables with almost the same name**, and Windows does not tell them apart
+by case. Pointing at the wrong one is the first thing that goes wrong for everybody:
+
+| Path | What it is |
+|---|---|
+| `src\Sisyphos.Cli\bin\Debug\net10.0-windows\`**`sisyphos.exe`** | the **CLI**. A console program. |
+| `src\Sisyphos.App\bin\Debug\net10.0-windows\`**`Sisyphos.exe`** | the **window**. |
+
+> ⚠️ Double-clicking the CLI prints its verbs and exits, so the console flashes and disappears.
+> That is not a crash — it is a console program that was given no arguments. If you wanted the
+> window, you wanted the other file.
+
+Put the CLI on your `PATH`, or keep it in a variable:
+
+```powershell
+$S = "C:\...\SISYPHOS\src\Sisyphos.Cli\bin\Debug\net10.0-windows\sisyphos.exe"
+```
+
+> ⚠️ **Kill `Sisyphos.exe` before rebuilding.** A running process locks its own DLLs and the copy
+> step fails — sometimes quietly, and then you are running the old binary.
+>
+> ```powershell
+> taskkill /F /IM Sisyphos.exe
+> ```
+>
+> If the window is elevated and your terminal is not, `taskkill` cannot reach it; close the window.
+> And note that this also kills the bridge if `serve` is running in the same binary.
+
+## Which project it is pointed at
+
+There is no project picker. **The working directory is the aim**, for both binaries: SISYPHOS walks
+up from where it was started looking for a `.git` or a `.sisyphos` directory, and the first one it
+finds is the project.
+
+```powershell
+cd "C:\path\to\the\project"        # every verb below now applies to that project
+& $S chairs                        # ...and prints which one it decided on
+```
+
+The CLI also takes `--root <dir>` on **every** verb, so you can drive another project without
+leaving the directory you are in:
+
+```powershell
+& $S chairs --root "C:\path\to\the\project"
+```
+
+The window takes no arguments at all. To point it somewhere, launch it from there:
+
+```powershell
+Start-Process "C:\...\src\Sisyphos.App\bin\Debug\net10.0-windows\Sisyphos.exe" `
+              -WorkingDirectory "C:\path\to\the\project"
+```
+
+## Elevate first
+
+SISYPHOS does not try to get around UAC. It becomes the **broker**: you elevate it once, and every
+child process inherits the token with no further prompt — both chairs, the fluid buttons, and the
+hand on the screen.
+
+> ⚠️ This is not optional, because of UIPI: **a process that is not elevated cannot send keyboard
+> input to a window that is.** Both chairs open elevated. A SISYPHOS that is not elevated will
+> spawn the pair and only then discover it cannot speak to it.
+
+## Starting a project from nothing
+
+### 1. Trust the folder
+
+Claude Code asks a safety question the first time it opens an unfamiliar folder, and a chair that
+opens into that selector receives its briefing **inside a two-item menu** — where the newlines press
+Enter on the highlighted item, and the highlighted item is `No, exit`. The chair then closes itself,
+having never read the mission, with every instrument reporting success.
+
+So `open` checks first and refuses rather than papering over it:
+
+```powershell
+& $S trust                                        # Trusted / NotTrusted, and the key it looked at
+& $S trust --grant --because "I am running the pair here"
+```
+
+> ⚠️ Granting is a **separate act**, never done in passing by `open`. It leaves a line in
+> `.sisyphos/trust.log` saying who asked and why.
+>
+> ⚠️ Grant it **before** any chair opens. A Claude Code session that is already running keeps its
+> own idea of `~/.claude.json` and writes the whole file back on its own schedule, which silently
+> undoes the grant.
+
+### 2. Give the tool something to measure
+
+The gate is the whole of rule one, and **a gate with no steps never reads as a pass** — it reports
+`measured NOTHING`, which is honest and useless. Check what it worked out for your project:
+
+```powershell
+& $S gate --steps        # what it will run
+& $S gate                # run it now, and see the reading the supervisor will get
+```
+
+It recognises .NET, npm, Python and Unity. If it recognises nothing, or recognises the wrong thing,
+write the real gate to `.sisyphos/gate.json`:
+
+```json
+[
+  { "Name": "build", "File": "dotnet", "Arguments": "build --nologo", "TimeoutMinutes": 15 },
+  { "Name": "tests", "File": "dotnet", "Arguments": "test --nologo",  "TimeoutMinutes": 15 }
+]
+```
+
+> ⚠️ A `gate.json` that does not parse reads as **no steps**, never as the defaults. Falling back to
+> a guessed build would report a pass for a project whose real gate nobody could read.
+
+### 3. Set the ceiling and the models
+
+```powershell
+& $S pair                                                    # what is in force
+& $S pair --ceiling 350000 --model claude-sonnet-5 `
+          --audit claude-opus-5 --write                      # write it down
+```
+
+This writes `.sisyphos/pair.json`. The ceiling is where a chair's context window counts as full and
+the session hands over to a successor; the models say which one pays for which rung of the triage
+ladder, plus the one the worker runs on.
+
+| Flag | What it sets |
+|---|---|
+| `--ceiling <n>` | both chairs at once |
+| `--supervisor-ceiling` / `--worker-ceiling` | one of them |
+| `--model <m>` | every rung and the worker at once |
+| `--worker-model <m>` | the worker only |
+| `--reading` / `--sample` / `--inspection` / `--audit` | one rung of the ladder (T0…T3) |
+
+Without `--write` it only prints. Defaults are supervisor 150,000 / worker 250,000, with `sonnet` on
+the shallow rungs and `opus` on the deep ones.
+
+> ⚠️ A `pair.json` that does not parse **stops the bridge from starting**, rather than falling back
+> to the defaults. A typo that reverted your ceiling silently would run the pair on numbers you
+> believe you replaced, and nothing on screen would disagree with you.
+>
+> ⚠️ A running bridge keeps what it read at startup. Restart `serve` to pick up an edit.
+
+### 4. Write the Charter of Delegation
+
+The Charter is the power of attorney: what the pair may decide while you are asleep. Both chairs
+read it at the start of every session.
+
+```powershell
+& $S charter --seed "<what you want, in your own words>"
+& $S charter                                                  # what is in force
+```
+
+The seed gives you a starting charter the first supervisor is expected to rewrite. Your objective is
+kept **verbatim** and never summarised — every other section is the supervisor's reading of it, and
+a reading is only checkable against the original.
+
+> ⚠️ Write it in **English**. It is re-read by every successor session of both chairs, and a
+> document half in another language is one no successor summarises back.
+
+The six **immutable clauses** (I1–I6) are not amendable by any agent, for any reason, including to
+raise capability. Changing them means editing SISYPHOS itself, by hand, as the operator.
+
+`amend --clause <name> --raises "<capability>"` changes everything else.
+
+## Opening the chairs
+
+```powershell
+& $S serve                    # the bridge. Leave this terminal running.
+```
+
+In another terminal, in the same project:
+
+```powershell
+& $S open --chair worker
+& $S open --chair supervisor
+& $S chairs                   # what each seat holds, and where its window is
+& $S windows                  # every SISYPHOS window on screen
+```
+
+`close --chair <c>` closes a chair **by window, never by process** — killing the process would take
+the bridge with it.
+
+Then start the loop by giving the worker something to do:
+
+```powershell
+& $S mission --to worker --text "..."
+```
+
+From there it runs itself: the worker closes its turn with `sisyphos turn`, the tool runs the gate
+from a clean process, builds the dossier, wakes the supervisor on the model the ladder chose, and
+the supervisor's `sisyphos verdict` delivers the next mission.
+
+> `turn`, `verdict`, `brief`, `mission` and `quota` all go **through the running bridge**. Without
+> one they say so and do nothing: no bridge means nothing is holding a turn to close.
+
+## Watching it, and stepping in
+
+```powershell
+& $S watch                    # live: who is working, on which model
+& $S wires --chair worker     # what the tool is seeing right now
+& $S ceiling --chair worker   # how full that window is
+& $S triage                   # the floor for the last turn, and why
+& $S journal                  # what has not left this machine yet; --push sends it
+& $S buttons                  # commands the pair asked for and cannot run itself
+& $S button --click <id>      # you run one
+& $S answers                  # what the pair asked you, and what you answered
+```
+
+The window shows the same state, read from the same host — there is deliberately no second source
+of truth.
+
+`say --to <chair> --text "..."` types into a chair's window yourself.
+`model --chair <c> --to <m>` asks a chair to switch model mid-flight (it is typed as `/model` into
+that window, because a Claude Code session has no other way to change).
+
+## Recovering
+
+```powershell
+& $S recover                  # puts the pair back after a power cut
+& $S rotate --chair worker    # move a chair's handoff along by hand
+```
+
+`recover` reopens what is gone and resumes the session that was in it — not just re-adopting a
+window that is still there, which is what a power cut leaves you without.
+
+## SISYPHOS working on SISYPHOS
+
+You cannot compile over the binary that is running the loop, so the reflexive case builds in a
+worktree and the swap is a separate, deliberate act:
+
+```powershell
+& $S self --prove                                   # build and test the candidate in a worktree
+& $S self --promote <id> --i-am-the-operator "..."  # stage it. Nothing is swapped yet
+& $S self --swap --i-am-the-operator "..."          # put the staged binary in place
+& $S self --rollback --i-am-the-operator "..."      # put the previous one back, no build
+```
+
+## The brain
+
+Each project keeps its long memory in an Obsidian vault beside its code — why each decision was
+made, each trap with the symptom it produces, and each number with the method that measured it.
+
+```powershell
+& $S brain                    # the map of this project's brain; --create makes one
+& $S recall <project>         # read another project's brain
+& $S runbooks                 # what this machine knows how to do
+& $S teach --title ... --command ...
+```
+
+The map, never the contents: a whole vault poured into a briefing drowns everything else in the
+window, which is how a session with a big memory ends up performing worse than one with none.
 
 ## Licence
 
