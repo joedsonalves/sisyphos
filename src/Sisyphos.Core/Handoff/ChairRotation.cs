@@ -218,28 +218,12 @@ public sealed class ChairRotation(
         }
     }
 
-    private string Briefing(ChairKind chair, Session successor, string note)
-    {
-        var open = host.ChairFor(chair).OpenTurn;
-        var history = engine.History()
-            .TakeLast(SuccessorBriefing.CyclesFor(chair))
-            .Select(SuccessorBriefing.OneLine)
-            .ToList();
-
-        var reading = repo.Read();
-
-        return SuccessorBriefing.Compose(new HandoffPacket(
-            chair,
-            successor.Ordinal,
-            note,
-            new CharterStore(paths).Read().Charter,
-            open is null
-                ? string.Empty
-                : $"Turn {open.Id}, opened {open.OpenedAt:u} by {open.SessionId}. It is yours to close.",
-            history,
-            $"{reading.Branch} at {reading.HeadCommit}, {reading.Files.Count} file(s) dirty (+{reading.Added} -{reading.Removed})",
-            open is null ? string.Empty : reading.Render()));
-    }
+    /// <remarks>
+    /// One source, shared with the first session of a chair. Until it was shared, a successor was
+    /// told who it was and session #1 was not -- see <see cref="ChairBriefing"/>.
+    /// </remarks>
+    private string Briefing(ChairKind chair, Session successor, string note) =>
+        ChairBriefing.For(host, engine, repo, paths, chair, note);
 
     private string? ReadNote(ChairKind chair, string sessionId)
     {

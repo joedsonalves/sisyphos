@@ -707,7 +707,7 @@ internal static class Program
 
         if (!string.IsNullOrWhiteSpace(firstMission))
         {
-            HandOutTheFirstMission(host, engine, courier, paths, firstMission);
+            BriefBothChairs(host, engine, courier, paths, firstMission);
         }
 
         Console.WriteLine();
@@ -1841,36 +1841,85 @@ internal static class Program
     /// out. The timeout is not a guess about Claude Code's start-up so much as the point past which
     /// waiting longer stops being cheaper than trying.
     /// </remarks>
-    private static void HandOutTheFirstMission(
+    private static void BriefBothChairs(
         SisyphosHost host,
         PairEngine engine,
         Courier courier,
         SisyphosPaths paths,
         string mission)
     {
-        if (host.Resume(ChairKind.Worker) is null)
+        var seated = new[] { ChairKind.Supervisor, ChairKind.Worker }
+            .Where(chair => host.Resume(chair) is not null)
+            .ToList();
+
+        if (seated.Count == 0)
         {
-            Console.Error.WriteLine("[first] No worker is seated, so there is nobody to give the first mission to.");
+            Console.Error.WriteLine("[brief] Nobody is seated, so there is nobody to brief.");
             return;
         }
 
-        if (host.ChairFor(ChairKind.Worker).OpenTurn is { } already)
-        {
-            Console.WriteLine($"[first] {already.Id} is already open; the mission was not repeated.");
-            return;
-        }
+        WaitForTheSessions(host, seated);
 
+        var repo = new RepoFacts(paths);
+
+        foreach (var chair in seated)
+        {
+            if (chair is ChairKind.Worker && host.ChairFor(chair).OpenTurn is { } already)
+            {
+                Console.WriteLine($"[brief] {already.Id} is already open; the worker was not briefed again.");
+                continue;
+            }
+
+            var text = ChairBriefing.For(host, engine, repo, paths, chair);
+
+            // ⚠️ The worker's mission rides in the SAME letter as its briefing, rather than
+            // following it. Two letters is two pastes and two Enters into a prompt that may still be
+            // digesting the first, which is the shape of the swallowed-Enter failure this courier
+            // already had once. One letter arrives or does not.
+            if (chair is ChairKind.Worker && mission.Length > 0)
+            {
+                host.OpenTurn(chair, repo.Head());
+                text += Environment.NewLine + "=== YOUR FIRST MISSION ===" + Environment.NewLine + mission;
+            }
+
+            var sent = courier.Send(chair, chair, text, LetterKind.FromTool);
+
+            Console.WriteLine(sent.Delivered
+                ? $"[brief] {chair} briefed and confirmed."
+                : $"[brief] {chair}: typed into the window, and the transcript did not confirm it in time. " +
+                  "Look at that window: if the text is sitting in the prompt box unsent, press Enter once.");
+        }
+    }
+
+    /// <summary>
+    /// Waits for the sessions to exist before anything is said to them.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ A freshly opened chair cannot be proved to have received anything: the courier
+    /// confirms a letter by finding a new prompt in the session's transcript, and a session that has
+    /// never spoken has no transcript at all. So on a first delivery the proof can only ever say
+    /// "not yet" until the patience runs out, and it reports a failure for a paste that may well
+    /// have landed. Measured on EMBERWAKE, 09/09/2026, twice.
+    ///
+    /// Re-sending is not the answer. Re-pressing Enter is harmless and the courier already does it;
+    /// re-pasting a whole briefing is not.
+    /// </remarks>
+    private static void WaitForTheSessions(SisyphosHost host, IReadOnlyList<ChairKind> chairs)
+    {
         var ceiling = new CeilingWatch(host);
-        var waited = TimeSpan.Zero;
         var patience = TimeSpan.FromSeconds(120);
         var every = TimeSpan.FromSeconds(5);
+        var waited = TimeSpan.Zero;
 
-        Console.WriteLine("[first] waiting for the worker session to come up...");
+        Console.WriteLine("[brief] waiting for the sessions to come up...");
 
         while (waited < patience)
         {
             ceiling.LearnBoth();
-            if (ceiling.Trail.TranscriptFor(ChairKind.Worker, host.ChairFor(ChairKind.Worker).Current!.Id) is not null)
+
+            if (chairs.All(chair =>
+                    host.ChairFor(chair).Current is { } session &&
+                    ceiling.Trail.TranscriptFor(chair, session.Id) is not null))
             {
                 break;
             }
@@ -1878,15 +1927,6 @@ internal static class Program
             Thread.Sleep(every);
             waited += every;
         }
-
-        var turn = host.OpenTurn(ChairKind.Worker, new RepoFacts(paths).Head());
-        var delivered = courier.Send(ChairKind.Supervisor, ChairKind.Worker, mission);
-
-        Console.WriteLine(delivered.Delivered
-            ? $"[first] {turn.Id} delivered after {waited.TotalSeconds:F0}s of waiting. The loop is running."
-            : $"[first] {turn.Id} was typed into the worker's window, and the transcript did not confirm it " +
-              $"within the courier's patience. Look at the window: if the text is sitting in the prompt box " +
-              $"unsent, press Enter once. If it is not there at all, `sisyphos say --to worker` is the retry.");
     }
 
 }
