@@ -130,14 +130,14 @@ public sealed class CeilingWatch(SisyphosHost host, Ceilings? ceilings = null)
                 false,
                 reading,
                 ceiling,
-                $"{reading.Window:N0} of {ceiling:N0} carried ({reading.Window * 100.0 / ceiling:F0}%).");
+                string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{reading.Window:N0} of {ceiling:N0} carried ({reading.Window * 100.0 / ceiling:F0}%)."));
         }
 
         return new CeilingCheck(
             true,
             reading,
             ceiling,
-            $"{reading.Window:N0} carried against a ceiling of {ceiling:N0}. Time to hand the chair over: " +
+            string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{reading.Window:N0} carried against a ceiling of {ceiling:N0}. Time to hand the chair over: ") +
             "collect the note first, while the session that has the context still exists.");
     }
 }

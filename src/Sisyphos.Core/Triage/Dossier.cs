@@ -199,7 +199,8 @@ public sealed record Dossier(
         var text = new StringBuilder();
 
         text.AppendLine($"=== CYCLE {Turn.CycleNumber} · {Turn.Chair} turn {Turn.Id} ===");
-        text.AppendLine($"opened {Turn.OpenedAt:u}, closed {Turn.ClosedAt:u}, took {Turn.Duration?.TotalMinutes:F1} min");
+        // Invariant: this is read by a chair in English, and on a pt-BR machine F1 wrote "0,1 min".
+        text.AppendLine(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"opened {Turn.OpenedAt:u}, closed {Turn.ClosedAt:u}, took {Turn.Duration?.TotalMinutes:F1} min"));
         if (Turn.CrossedAHandoff)
         {
             text.AppendLine($"⚠️ opened by {Turn.SessionId} and closed by {Turn.ClosedBySessionId}: the chair rotated mid-turn");

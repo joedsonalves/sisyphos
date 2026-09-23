@@ -142,7 +142,7 @@ public sealed class ChairRotation(
 
         return new RotationResult(
             RotationOutcome.WaitingForTheNote,
-            $"The {chair} chair reached its ceiling ({check.Reading.Window:N0} of {check.Ceiling:N0}). " +
+            string.Create(System.Globalization.CultureInfo.InvariantCulture, $"The {chair} chair reached its ceiling ({check.Reading.Window:N0} of {check.Ceiling:N0}). ") +
             "Its note has been asked for; the swap happens once it answers or the wait runs out.",
             session.Id);
     }

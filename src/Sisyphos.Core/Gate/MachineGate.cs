@@ -41,8 +41,9 @@ public sealed record GateReading(IReadOnlyList<StepResult> Steps, DateTimeOffset
                    "turn has been verified by machine.";
         }
 
-        var lines = Steps.Select(s =>
-            $"  {(s.Passed ? "pass" : "FAIL")}  {s.Step.Name,-24} exit {s.ExitCode,-4} {s.Took.TotalSeconds,6:F1}s");
+        var lines = Steps.Select(s => string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"  {(s.Passed ? "pass" : "FAIL")}  {s.Step.Name,-24} exit {s.ExitCode,-4} {s.Took.TotalSeconds,6:F1}s"));
 
         var body = string.Join(Environment.NewLine, lines);
         var detail = Failures.Count == 0

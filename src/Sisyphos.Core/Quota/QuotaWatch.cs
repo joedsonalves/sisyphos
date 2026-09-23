@@ -212,10 +212,11 @@ public sealed class QuotaWatch(SisyphosPaths paths, TimeProvider? clock = null)
                 : string.Empty);
     }
 
+    // Invariant: a resumed chair reads this, and "2,5 hours" is not a number in English.
     private static string Describe(TimeSpan left) => left.TotalHours switch
     {
-        < 1 => $"{left.TotalMinutes:F0} minutes",
-        < 48 => $"{left.TotalHours:F1} hours",
-        _ => $"{left.TotalDays:F1} days",
+        < 1 => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{left.TotalMinutes:F0} minutes"),
+        < 48 => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{left.TotalHours:F1} hours"),
+        _ => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{left.TotalDays:F1} days"),
     };
 }
