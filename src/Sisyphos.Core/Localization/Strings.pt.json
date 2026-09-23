@@ -46,6 +46,12 @@
   "elevation.anyway": "Abrir mesmo assim",
   "elevation.cancel": "Cancelar",
 
+  "stop.button": "PARAR TUDO",
+  "stop.title": "Parado por {0} em {1}",
+  "stop.explain": "Nada novo chega às cadeiras. Cada uma foi avisada, uma vez, para fechar o envelope e não fazer mais nada — e todo robô que o par iniciou deve sair sozinho ao ver o arquivo STOP. O que chegar enquanto isso fica guardado e sai quando você retomar. Só você retoma.",
+  "stop.resume": "Retomar",
+  "stop.fromWindow": "parado pelo botão da janela",
+
   "watch.free": "Tudo aqui foi medido pela ferramenta. Nada disso custou um token.",
   "language.name": "Português"
 }

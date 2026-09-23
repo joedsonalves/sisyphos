@@ -77,6 +77,16 @@ internal static class Watch
             screen.AppendLine($"cycle {Text(root, "cycle")}   ·   {DateTime.Now:HH:mm:ss}");
             screen.AppendLine(new string('─', 78));
 
+            // The stop goes first and loudest: it is the operator's own act, and the one state in
+            // which nothing on the rest of this screen is going to change by itself.
+            if (root.TryGetProperty("stopped", out var stopped) && stopped.ValueKind is JsonValueKind.Object)
+            {
+                screen.AppendLine($"⏹  STOPPED by {Text(stopped, "by")} at {Text(stopped, "at")}");
+                screen.AppendLine($"   {Text(stopped, "why")}");
+                screen.AppendLine("   Only the operator starts it again: sisyphos go --i-am-the-operator \"yes, resume the pair\"");
+                screen.AppendLine();
+            }
+
             if (root.TryGetProperty("parked", out var parked) && parked.GetBoolean())
             {
                 screen.AppendLine($"⏸  PARKED on the allowance ({Text(root, "parkedKind")}) until {Text(root, "parkedUntil")}");

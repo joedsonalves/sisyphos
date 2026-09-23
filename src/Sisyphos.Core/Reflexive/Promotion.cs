@@ -44,13 +44,21 @@ public sealed record OperatorAct
     /// </remarks>
     public const string TheRollback = "rollback";
 
-    /// <summary>The sentence the operator has to type to move a binary from a terminal.</summary>
+    /// <summary>What an act to start a stopped pair again is about.</summary>
+    /// <remarks>
+    /// Clause I3 lets anybody pull the brake and only the operator release it. The release is an act
+    /// like a promotion — typed or clicked, never made by anything that runs by itself.
+    /// </remarks>
+    public const string TheResume = "resume";
+
+    /// <summary>The sentence the operator has to type to make this act from a terminal.</summary>
     /// <remarks>
     /// It names the candidate on purpose. The friction is the feature: a phrase that carries the id
     /// cannot be pasted from the last time, and it cannot be typed by somebody who has not read
     /// which build they are agreeing to.
     /// </remarks>
-    public static string PhraseFor(string about) => $"yes, promote {about}";
+    public static string PhraseFor(string about) =>
+        about == TheResume ? "yes, resume the pair" : $"yes, promote {about}";
 
     /// <summary>The operator clicked it, in their own window.</summary>
     public static OperatorAct Clicked(string about, string where, TimeProvider? clock = null) =>

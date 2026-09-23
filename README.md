@@ -331,6 +331,38 @@ the verdict and the mission in one letter.
 
 `alarms` lists who is asleep until when, and the last lines of `.sisyphos/clock.log`.
 
+## Stopping everything
+
+Clause I3 says the operator can stop everything, at any moment, and the stop is immediate. Three
+ways, because they fail for different reasons:
+
+```powershell
+& $S stop --why "reading the night's log"      # works with no bridge running
+```
+
+- the red **STOP EVERYTHING** button in the window;
+- creating the file `.sisyphos\STOP` by hand — from another machine through a synced folder, if that
+  is all you have. An empty file is enough.
+
+Stopped means **nothing new reaches either chair**: no mission, no wake call, no dossier, no wire.
+Each chair is told once to finish its sentence, close its envelope and stop anything it started. The
+work is not thrown away — a verdict given meanwhile is recorded and committed, and what would have
+been delivered is kept on disk and goes out, marked late, when the pair is started again.
+
+Anybody may stop it — a chair included, which is how a trading chair pulls the brake on a loss limit.
+**Only the operator starts it again:**
+
+```powershell
+& $S go --i-am-the-operator "yes, resume the pair"
+```
+
+or **Resume** on the window's band. A `STOP` file that simply disappears without one of those is put
+back by the bridge, and says so.
+
+> ⚠️ Every chair is launched with `SISYPHOS_STOP_FILE` in its environment. Anything the pair starts
+> that runs by itself — a trading bot above all — checks that file on every loop and exits when it
+> exists. That is how I3 reaches a process SISYPHOS did not start.
+
 ## Recovering
 
 ```powershell

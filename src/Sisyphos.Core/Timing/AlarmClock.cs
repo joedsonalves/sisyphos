@@ -19,6 +19,12 @@ public enum AlarmKind
 
     /// <summary>The supervisor's verdict and next mission, held until a moment it chose.</summary>
     HeldMission,
+
+    /// <summary>
+    /// A letter kept for a chair because it could not be delivered yet — the pair was stopped. Due at
+    /// once, so the only thing holding it is whatever holds the clock.
+    /// </summary>
+    HeldLetter,
 }
 
 /// <param name="Id">a0001, a0002…, for the log and for the operator.</param>
@@ -37,6 +43,7 @@ public enum AlarmKind
 /// True for a one-off second try of an earlier firing. Never re-armed, never counted as the chair's
 /// nap or rhythm — otherwise a failed tick of a rhythm would come back as a second rhythm.
 /// </param>
+/// <param name="LetterFrom">For a kept letter, the chair it is about, so it is labelled as it would have been.</param>
 public sealed record Alarm(
     string Id,
     ChairKind Chair,
@@ -52,7 +59,8 @@ public sealed record Alarm(
     string? Letter = null,
     string? About = null,
     int Attempts = 0,
-    bool Retrying = false)
+    bool Retrying = false,
+    ChairKind? LetterFrom = null)
 {
     /// <summary>The rule this alarm was made from, rebuilt from what was stored.</summary>
     [JsonIgnore]
@@ -136,6 +144,9 @@ public sealed class AlarmClock(SisyphosPaths paths, TimeProvider? clock = null)
     /// <summary>The verdict being held for the worker, if there is one.</summary>
     public Alarm? Held() => All().FirstOrDefault(a => a.Kind is AlarmKind.HeldMission);
 
+    /// <summary>Letters kept for chairs while the pair was stopped, oldest first.</summary>
+    public IReadOnlyList<Alarm> Kept() => [.. All().Where(a => a.Kind is AlarmKind.HeldLetter).OrderBy(a => a.SetAt)];
+
     /// <summary>When this chair will next be woken, by anything.</summary>
     public DateTimeOffset? NextFor(ChairKind chair) =>
         All().Where(a => a.Chair == chair).Select(a => (DateTimeOffset?)a.At).Min();
@@ -174,6 +185,39 @@ public sealed class AlarmClock(SisyphosPaths paths, TimeProvider? clock = null)
     /// </remarks>
     public Alarm Hold(string letter, WakeRule rule, string why, string judgedTurn, string setBy) =>
         Set(ChairKind.Worker, AlarmKind.HeldMission, rule, why, setBy, letter, judgedTurn);
+
+    /// <summary>
+    /// Keeps a letter for a chair until delivery is allowed again — used while the pair is stopped.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Kept, never dropped, and on disk. A dossier that arrives while the operator has the pair
+    /// stopped is the supervisor's next piece of work; losing it would leave a closed turn nobody
+    /// ever judges, and the cycle would not turn over when the pair was started again.
+    /// </remarks>
+    public Alarm HoldLetter(ChairKind chair, string letter, string why, string? about = null, ChairKind? from = null)
+    {
+        var now = _clock.GetUtcNow();
+
+        lock (_gate)
+        {
+            var book = Load();
+            var alarm = new Alarm(
+                Id(book.Issued + 1),
+                chair,
+                AlarmKind.HeldLetter,
+                now,
+                string.IsNullOrWhiteSpace(why) ? "a letter kept while the pair was stopped" : why.Trim(),
+                now,
+                "SISYPHOS",
+                Letter: letter,
+                About: about,
+                LetterFrom: from);
+
+            Save(new Book(book.Issued + 1, [.. book.Alarms, alarm]));
+            Record($"kept {Name(alarm)} — {alarm.Why}");
+            return alarm;
+        }
+    }
 
     /// <summary>Takes a chair's alarm of this kind away, and says so in the log.</summary>
     public Alarm? Cancel(ChairKind chair, AlarmKind kind, string because)
@@ -279,7 +323,7 @@ public sealed class AlarmClock(SisyphosPaths paths, TimeProvider? clock = null)
 
         lock (_gate)
         {
-            if (attempts >= GiveUpAfter && alarm.Kind is not AlarmKind.HeldMission)
+            if (attempts >= GiveUpAfter && alarm.Kind is not (AlarmKind.HeldMission or AlarmKind.HeldLetter))
             {
                 Record($"LOST {Name(alarm)} after {attempts} tries — {because}");
                 return null;
@@ -291,7 +335,7 @@ public sealed class AlarmClock(SisyphosPaths paths, TimeProvider? clock = null)
                 Id = Id(book.Issued + 1),
                 At = now + (attempts >= GiveUpAfter ? TimeSpan.FromMinutes(5) : Retry),
                 Attempts = attempts,
-                Retrying = alarm.Kind is not AlarmKind.HeldMission,
+                Retrying = alarm.Kind is not (AlarmKind.HeldMission or AlarmKind.HeldLetter),
             };
 
             Save(new Book(book.Issued + 1, [.. book.Alarms, again]));

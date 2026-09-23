@@ -14,6 +14,7 @@ using Sisyphos.Core.Handoff;
 using Sisyphos.Core.Identity;
 using Sisyphos.Core.Recovery;
 using Sisyphos.Core.Reflexive;
+using Sisyphos.Core.Safety;
 using Sisyphos.Core.Skills;
 using Sisyphos.Core.Interviewing;
 using Sisyphos.Core.Quota;
@@ -91,6 +92,8 @@ internal static class Program
             "cadence" => Talk(paths, "POST", "cadence", WakeBody(args)),
             "alarms" => Talk(paths, "GET", "alarms", null),
             "clock" => Clock(args),
+            "stop" => Stop(paths, args),
+            "go" => Go(paths, args),
             "quota" => Quota(paths, args),
             "journal" => Talk(paths, args.Contains("--push") ? "POST" : "GET", "journal", null),
             "wires" => Talk(paths, "GET", "wires?chair=" + (Argument(args, "--chair") ?? "worker"), null),
@@ -170,6 +173,7 @@ internal static class Program
             {
                 ["SISYPHOS_CHAIR"] = kind.ToString().ToLowerInvariant(),
                 ["SISYPHOS_ROOT"] = paths.RepositoryRoot,
+                ["SISYPHOS_STOP_FILE"] = new StopSign(paths).File,
             },
             Argument(args, "--command") ?? ChairLaunchPlanner.CommandFor(ModelFor(paths, kind)));
 
@@ -663,7 +667,13 @@ internal static class Program
             }
 
             var decision = ladder.Decide(dossier, engine.History().Where(d => d.Turn.Id != dossier.Turn.Id).ToList());
-            models.Ensure(ChairKind.Supervisor, decision.Model);
+
+            // Stopped: nothing is typed into the supervisor's window, not even /model.
+            var stopped = bridge.Halted();
+            if (stopped is null)
+            {
+                models.Ensure(ChairKind.Supervisor, decision.Model);
+            }
 
             try
             {
@@ -690,6 +700,16 @@ internal static class Program
                 "Close with `sisyphos verdict --turn " + dossier.Turn.Id +
                 " --accept|--return --why \"...\" --next \"...\" --rung <what you actually spent>`.";
 
+            // ⚠️ The supervisor's turn is opened either way — it is bookkeeping, and without it the
+            // verdict would not close a turn and the cycle would never turn over. Only the delivery
+            // waits: the dossier is kept on disk and goes when the operator starts the pair again.
+            if (stopped is not null)
+            {
+                alarms.HoldLetter(ChairKind.Supervisor, text, $"the dossier of {dossier.Turn.Id}, kept while the pair is stopped", dossier.Turn.Id, ChairKind.Worker);
+                Console.WriteLine($"[stop] the dossier of {dossier.Turn.Id} is kept until the operator starts the pair again");
+                return;
+            }
+
             Console.WriteLine($"[dossier] {dossier.Turn.Id} floor {decision.Floor} on {decision.Model}");
             courier.Send(ChairKind.Worker, ChairKind.Supervisor, text, LetterKind.FromTool);
         };
@@ -701,7 +721,13 @@ internal static class Program
         {
             var text = PairWatch.Render(chair, hit);
             Console.WriteLine(text);
-            courier.Send(chair, ChairKind.Supervisor, text, LetterKind.FromTool);
+
+            // A wire is an observation about now. While stopped it is written down here and not
+            // typed anywhere: delivering it an hour later would be news about a different moment.
+            if (bridge.Halted() is null)
+            {
+                courier.Send(chair, ChairKind.Supervisor, text, LetterKind.FromTool);
+            }
         };
         bridge.Logged += Console.WriteLine;
         bridge.Start();
@@ -795,6 +821,13 @@ internal static class Program
             {
                 var park = quota.Report(felt.Wall, chair, host.ChairFor(chair).OpenTurn?.Id);
                 Console.WriteLine($"[quota] {chair} hit a wall: {park.Phrase}. Back at {park.Until.ToLocalTime():t}.");
+                return;
+            }
+
+            // Stopped: the walls above are still recorded, and nothing below is typed. The reopening
+            // is told after the operator starts the pair again, because it has not been told yet.
+            if (bridge.Halted() is not null)
+            {
                 return;
             }
 
@@ -978,6 +1011,72 @@ internal static class Program
             settle = Argument(args, "--settle"),
             offset = Argument(args, "--offset"),
         });
+    }
+
+    /// <summary>
+    /// Stops the pair — clause I3 — by writing the STOP file directly, with no bridge needed.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Directly, not through the bridge, because the stop has to work exactly when things are
+    /// broken: a hung window, a dead bridge, an operator on another machine with a synced folder. A
+    /// chair may pull it too — the safe direction — and it is recorded as the chair's.
+    /// </remarks>
+    private static int Stop(SisyphosPaths paths, string[] args)
+    {
+        var chair = Environment.GetEnvironmentVariable("SISYPHOS_CHAIR");
+        var sign = new StopSign(paths);
+        var stop = sign.Raise(
+            chair is { Length: > 0 } ? $"the {chair} chair" : "the operator, at the command line",
+            Argument(args, "--why") ?? string.Empty);
+
+        Console.WriteLine($"STOPPED by {stop.By} at {WakeCall.Clock(stop.At)}.");
+        Console.WriteLine("Nothing new reaches either chair. Each one is told, once, to close its envelope and do nothing else.");
+        Console.WriteLine($"The sentinel is {sign.File} — creating that file by hand does the same, from anywhere.");
+        Console.WriteLine($"Only the operator starts the pair again: sisyphos go --i-am-the-operator \"{OperatorAct.PhraseFor(OperatorAct.TheResume)}\"");
+        return 0;
+    }
+
+    /// <summary>Starts a stopped pair again. The operator's act, and nobody else's.</summary>
+    private static int Go(SisyphosPaths paths, string[] args)
+    {
+        if (Environment.GetEnvironmentVariable("SISYPHOS_CHAIR") is { Length: > 0 } chair)
+        {
+            Console.Error.WriteLine(
+                $"This is the {chair} chair, and a chair does not lift a STOP. The operator stopped the pair " +
+                "on purpose; say what you needed in your envelope and leave it with them.");
+            return 2;
+        }
+
+        var sign = new StopSign(paths);
+        if (sign.Current() is not { } stop)
+        {
+            Console.WriteLine("The pair is not stopped.");
+            return 0;
+        }
+
+        Console.WriteLine($"stopped by {stop.By} at {WakeCall.Clock(stop.At)}: {stop.Why}");
+
+        if (Argument(args, "--i-am-the-operator") is not { } typed)
+        {
+            Console.Error.WriteLine(
+                $"Starting it again is yours to do. Add: --i-am-the-operator \"{OperatorAct.PhraseFor(OperatorAct.TheResume)}\"");
+            return 2;
+        }
+
+        OperatorAct act;
+        try
+        {
+            act = OperatorAct.Typed(OperatorAct.TheResume, typed);
+        }
+        catch (ArgumentException e)
+        {
+            Console.Error.WriteLine(e.Message);
+            return 2;
+        }
+
+        sign.Lift(act);
+        Console.WriteLine("Started again. What was kept while stopped — verdicts, dossiers, wake calls — goes out on the next tick.");
+        return 0;
     }
 
     /// <summary>What `sleep` and `cadence` send: when, why, and who is asking.</summary>
@@ -1788,6 +1887,8 @@ internal static class Program
               cadence --candle H1 | --every 30m --why <s>       wakes me on every close until --stop
               cadence --stop
               alarms                                            who is asleep, until when, and the clock's log
+              stop   [--why "<why>"]                            stops everything now (I3). Works with no bridge
+              go     --i-am-the-operator "yes, resume the pair" starts it again. The operator only
               quota  [--phrase "<what you were told>"]          parks the pair, or says if it is parked
               journal [--push]                                  what has not left this machine yet
               wires  [--chair <c>]                              what the tool is seeing right now
@@ -1972,6 +2073,11 @@ internal static class Program
                 {
                     ["SISYPHOS_CHAIR"] = chair.ToString().ToLowerInvariant(),
                     ["SISYPHOS_ROOT"] = paths.RepositoryRoot,
+
+                    // Where the brake is, for anything a chair starts: a bot checks this file on every
+                    // loop and exits when it exists. That is how I3 reaches a process SISYPHOS did not
+                    // start itself.
+                    ["SISYPHOS_STOP_FILE"] = new StopSign(paths).File,
                 },
                 ChairLaunchPlanner.CommandFor(ModelFor(paths, chair)));
 

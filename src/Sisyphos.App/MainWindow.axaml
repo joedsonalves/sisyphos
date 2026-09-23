@@ -36,6 +36,19 @@
     <ScrollViewer Grid.Row="2" Margin="0,14,0,0">
       <StackPanel Spacing="14">
 
+        <!-- The stop, first and red, because it is the operator's own act and the one state in which
+             nothing else on this screen moves by itself. Its button is the only way back from here
+             that is not typed. -->
+        <Border x:Name="StopBand" Padding="14" CornerRadius="6"
+                Background="#3A0E0E" BorderBrush="#8A1C1C" BorderThickness="1" IsVisible="False">
+          <StackPanel Spacing="8">
+            <TextBlock x:Name="StopTitle" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap" />
+            <TextBlock x:Name="StopWhy" TextWrapping="Wrap" Opacity="0.85" />
+            <TextBlock x:Name="StopExplain" TextWrapping="Wrap" Opacity="0.6" FontSize="12" />
+            <Button x:Name="ResumeButton" Click="OnResume" />
+          </StackPanel>
+        </Border>
+
         <ItemsControl x:Name="Chairs">
           <ItemsControl.ItemTemplate>
             <!-- x:DataType is required: compiled bindings are on, and without it every {Binding}
@@ -118,9 +131,14 @@
       </StackPanel>
     </ScrollViewer>
 
-    <Grid Grid.Row="3" ColumnDefinitions="*,Auto" Margin="0,14,0,0">
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" Margin="0,14,0,0">
       <TextBlock Grid.Column="0" x:Name="Free" Opacity="0.5" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
-      <ComboBox Grid.Column="1" x:Name="LanguagePicker" MinWidth="140" SelectionChanged="OnLanguageChanged" />
+
+      <!-- Always there, never behind a menu: clause I3 says the stop is immediate, and a stop that
+           has to be found first is not. -->
+      <Button Grid.Column="1" x:Name="StopButton" Click="OnStop" Margin="0,0,12,0"
+              Background="#8A1C1C" Foreground="White" FontWeight="SemiBold" />
+      <ComboBox Grid.Column="2" x:Name="LanguagePicker" MinWidth="140" SelectionChanged="OnLanguageChanged" />
     </Grid>
 
   </Grid>

@@ -12,6 +12,7 @@ using Sisyphos.Core.Localization;
 using Sisyphos.Core.Pair;
 using Sisyphos.Core.Quota;
 using Sisyphos.Core.Reflexive;
+using Sisyphos.Core.Safety;
 using Sisyphos.Core.Timing;
 using Sisyphos.Core.Workspace;
 using Sisyphos.Windows;
@@ -47,6 +48,7 @@ public partial class MainWindow : Window
     private readonly RepoJournal _journal;
     private readonly SelfBuild _self;
     private readonly AlarmClock _alarms;
+    private readonly StopSign _stop;
     private readonly Promotion _promotion;
     private readonly DispatcherTimer _refresh;
     private Localizer _text;
@@ -67,6 +69,7 @@ public partial class MainWindow : Window
         _journal = new RepoJournal(paths);
         _self = new SelfBuild(paths);
         _alarms = new AlarmClock(paths);
+        _stop = new StopSign(paths);
         _promotion = new Promotion(paths);
         _text = Localizer.For();
 
@@ -107,6 +110,9 @@ public partial class MainWindow : Window
         this.FindControl<Button>("RollbackButton")!.Content = _text["self.rollback"];
         this.FindControl<Button>("PushButton")!.Content = _text["journal.push"];
         this.FindControl<TextBlock>("Free")!.Text = _text["watch.free"];
+        this.FindControl<Button>("StopButton")!.Content = _text["stop.button"];
+        this.FindControl<Button>("ResumeButton")!.Content = _text["stop.resume"];
+        this.FindControl<TextBlock>("StopExplain")!.Text = _text["stop.explain"];
     }
 
     private void Refresh()
@@ -136,6 +142,15 @@ public partial class MainWindow : Window
         }
 
         this.FindControl<ItemsControl>("Chairs")!.ItemsSource = chairs;
+
+        var stopped = _stop.Current();
+        this.FindControl<Border>("StopBand")!.IsVisible = stopped is not null;
+        this.FindControl<Button>("StopButton")!.IsEnabled = stopped is null;
+        if (stopped is not null)
+        {
+            this.FindControl<TextBlock>("StopTitle")!.Text = _text.Format("stop.title", stopped.By, WakeCall.Clock(stopped.At));
+            this.FindControl<TextBlock>("StopWhy")!.Text = stopped.Why;
+        }
 
         // Elevation: shown only when it is a problem, and it says what stops working rather than
         // that something is wrong.
@@ -276,6 +291,31 @@ public partial class MainWindow : Window
         this.FindControl<Border>("ElevationBand")!.IsVisible = false;
 
     private void OnPush(object? sender, RoutedEventArgs e) => _journal.Drain();
+
+    /// <remarks>
+    /// ⚠️ No confirmation dialog. A stop that asks "are you sure?" is a stop that is not immediate,
+    /// and it is the one action on this screen that can never do harm: the worst it costs is a quiet
+    /// night, and it is undone with one click on the band it puts up.
+    /// </remarks>
+    private void OnStop(object? sender, RoutedEventArgs e)
+    {
+        _stop.Raise("the operator, in the SISYPHOS window", _text["stop.fromWindow"]);
+        Refresh();
+    }
+
+    /// <remarks>
+    /// ⚠️ This click is the operator's act, and nothing that runs by itself can make one: the pair can
+    /// pull the brake, and only a person at this window or at a terminal can release it.
+    /// </remarks>
+    private void OnResume(object? sender, RoutedEventArgs e)
+    {
+        if (_stop.InForce)
+        {
+            _stop.Lift(OperatorAct.Clicked(OperatorAct.TheResume, "the SISYPHOS window"));
+        }
+
+        Refresh();
+    }
 
     private void OnRunButton(object? sender, RoutedEventArgs e)
     {

@@ -12,6 +12,7 @@ using Sisyphos.Core.Interviewing;
 using Sisyphos.Core.Mail;
 using Sisyphos.Core.Pair;
 using Sisyphos.Core.Quota;
+using Sisyphos.Core.Safety;
 using Sisyphos.Core.Timing;
 using Sisyphos.Core.Triage;
 using Sisyphos.Core.Watch;
@@ -75,6 +76,10 @@ public sealed class BridgeServer : IAsyncDisposable
     private readonly ChairRotation? _rotation;
     private readonly CeilingWatch _ceiling;
     private readonly AlarmClock _alarms;
+    private readonly StopSign _stop;
+    private readonly Lock _stopping = new();
+    private StopRecord? _lastStop;
+    private DateTimeOffset? _noticed;
     private readonly HttpListener _listener = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
@@ -108,6 +113,7 @@ public sealed class BridgeServer : IAsyncDisposable
         CeilingWatch? ceiling = null,
         string? workerModel = null,
         AlarmClock? alarms = null,
+        StopSign? stop = null,
         int port = 0)
     {
         _host = host;
@@ -124,6 +130,7 @@ public sealed class BridgeServer : IAsyncDisposable
         _rotation = rotation;
         _ceiling = ceiling ?? new CeilingWatch(host);
         _alarms = alarms ?? new AlarmClock(host.Paths, host.Clock);
+        _stop = stop ?? new StopSign(host.Paths, host.Clock);
 
         var previous = port == 0 ? Previous(host.Paths) : null;
 
@@ -506,6 +513,32 @@ public sealed class BridgeServer : IAsyncDisposable
                 return;
             }
 
+            case ("/stop", "POST"):
+            {
+                // Anybody holding the token may pull the brake — a chair included. Stopping is the
+                // safe direction. There is deliberately no route that lifts it: only the operator's
+                // own act does, from the command line or the window, never through a door the chairs
+                // can knock on.
+                var body = await ReadAsync<MissionRequest>(context);
+                var who = Enum.TryParse<ChairKind>(body?.Chair, true, out var chair)
+                    ? $"the {chair.ToString().ToLowerInvariant()} chair"
+                    : "a caller of the bridge";
+
+                var stop = _stop.Raise(who, body?.Text ?? string.Empty);
+                Logged?.Invoke($"[stop] {stop.By}: {stop.Why}");
+
+                await WriteAsync(context, 200, new
+                {
+                    stopped = true,
+                    by = stop.By,
+                    why = stop.Why,
+                    says = "Stopped. Nothing new reaches either chair until the operator starts the pair again, " +
+                           "and only the operator can.",
+                });
+
+                return;
+            }
+
             case ("/sleep", "POST"):
             case ("/cadence", "POST"):
             {
@@ -591,6 +624,14 @@ public sealed class BridgeServer : IAsyncDisposable
                 {
                     await WriteAsync(context, 409, Refusal.Because(
                         "The pair is parked on an allowance limit. " + _quota.Explain(parked)));
+                    return;
+                }
+
+                if (Halted() is { } halted)
+                {
+                    await WriteAsync(context, 409, Refusal.Because(
+                        $"The pair is stopped: {halted.By}, at {WakeCall.Clock(halted.At)} — {halted.Why}. " +
+                        "Nothing new is delivered until the operator starts it again."));
                     return;
                 }
 
@@ -788,12 +829,25 @@ public sealed class BridgeServer : IAsyncDisposable
 
                 var text = PairEngine.RenderForTheWorker(verdict);
 
+                // ⚠️ Stopped: the verdict is recorded and the cycle committed — the work was accepted
+                // and the operator's stop is about delivery, not about losing it — but nothing reaches
+                // the worker. The letter is kept and goes when the operator starts the pair again.
+                var stoppedNow = Halted();
+                if (stoppedNow is not null && hold is null && verdict.NextMission.Length > 0)
+                {
+                    hold = WakeRule.At(_host.Clock.GetUtcNow().AddSeconds(1));
+                }
+
                 // ⚠️ Held means the WHOLE letter waits, not only the mission in it. A verdict delivered
                 // now with "the next mission comes at 16:00" in it costs the worker a turn to read, and a
                 // worker that has just been told what it will do next starts doing it.
                 Alarm? held = null;
                 var delivered = false;
-                if (hold is not null)
+                if (stoppedNow is not null && hold is null)
+                {
+                    _alarms.HoldLetter(ChairKind.Worker, text, $"the verdict on {body.TurnId}, kept while the pair is stopped", body.TurnId);
+                }
+                else if (hold is not null)
                 {
                     held = _alarms.Hold(
                         text,
@@ -854,6 +908,7 @@ public sealed class BridgeServer : IAsyncDisposable
                     delivered,
                     text,
                     nextTurn = opened,
+                    stopped = stoppedNow?.By,
                     held = held is null ? null : new
                     {
                         id = held.Id,
@@ -942,6 +997,7 @@ public sealed class BridgeServer : IAsyncDisposable
             rotating = _host.RotationInFlight?.Chair.ToString(),
             unpushed = _journal.Unpushed(),
             heldMission = _alarms.Held() is { } kept ? WakeCall.Clock(kept.At) : null,
+            stopped = Halted() is { } stop ? new { by = stop.By, why = stop.Why, at = WakeCall.Clock(stop.At) } : null,
             chairs = ((ChairKind[])[ChairKind.Supervisor, ChairKind.Worker]).Select(kind =>
             {
                 var seat = _host.ChairFor(kind);
@@ -992,7 +1048,71 @@ public sealed class BridgeServer : IAsyncDisposable
             asleepUntil = _alarms.NapOf(chair) is { } nap ? WakeCall.Clock(nap.At) : null,
             rhythm = _alarms.CadenceOf(chair) is { } beat ? $"{beat.Rule.Describe()}; next {WakeCall.Clock(beat.At)}" : null,
             heldMission = chair is ChairKind.Worker && _alarms.Held() is { } kept ? WakeCall.Clock(kept.At) : null,
+            stopped = Halted() is { } stop ? $"{stop.By}, at {WakeCall.Clock(stop.At)}: {stop.Why}" : null,
         };
+    }
+
+    /// <summary>
+    /// The stop in force, if any — putting one back that vanished without the operator.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ A STOP file that simply disappears is not the operator changing their mind. Lifting writes a
+    /// record of the operator's act before it removes the file; a file gone with no such record is a
+    /// chair, a sync or an accident taking the brake off, and the brake goes back on and says so.
+    /// That is the agent editing its own guidelines taking the brakes off first, closed at the one
+    /// door that cannot be protected by a type.
+    /// </remarks>
+    public StopRecord? Halted()
+    {
+        lock (_stopping)
+        {
+            if (_stop.Current() is { } stop)
+            {
+                _lastStop = stop;
+                return stop;
+            }
+
+            if (_lastStop is { } was && !_stop.LiftedSince(was.At))
+            {
+                _lastStop = _stop.Raise(
+                    was.By,
+                    was.Why + " (put back by SISYPHOS: the STOP file disappeared without the operator starting the pair again)");
+
+                Logged?.Invoke("[stop] The STOP file disappeared without the operator; it was put back.");
+                return _lastStop;
+            }
+
+            _lastStop = null;
+            return null;
+        }
+    }
+
+    /// <summary>Tells each chair on screen, once per stop, to close its envelope and do nothing else.</summary>
+    private IReadOnlyList<string> NoticeOnce(StopRecord stop)
+    {
+        lock (_stopping)
+        {
+            if (_noticed == stop.At)
+            {
+                return [];
+            }
+
+            _noticed = stop.At;
+        }
+
+        var said = new List<string>();
+        foreach (var chair in (ChairKind[])[ChairKind.Worker, ChairKind.Supervisor])
+        {
+            if (_courier is null || _host.ChairFor(chair).Window is null)
+            {
+                continue;
+            }
+
+            var sent = _courier.Send(chair, chair, StopSign.Notice(stop), LetterKind.FromTool).Delivered;
+            said.Add($"{chair}: told to stop" + (sent ? string.Empty : " — typed, not yet confirmed"));
+        }
+
+        return said;
     }
 
     /// <summary>A chair asking to be woken, once or on a rhythm.</summary>
@@ -1089,6 +1209,14 @@ public sealed class BridgeServer : IAsyncDisposable
     /// </remarks>
     public IReadOnlyList<string> WakeDue()
     {
+        // ⚠️ Stopped comes before everything, and the only thing said while stopped is the stop
+        // itself. Due calls, held missions and kept letters stay where they are, and go — late, and
+        // saying so — once the operator starts the pair again.
+        if (Halted() is { } stop)
+        {
+            return NoticeOnce(stop);
+        }
+
         if (_quota.Current() is not null)
         {
             return [];
@@ -1140,23 +1268,41 @@ public sealed class BridgeServer : IAsyncDisposable
                    (kept.Any(k => k is not null) ? "the call will be tried again" : "the call is LOST — see clock.log");
         }
 
+        var said = new List<string>();
+
+        // Letters kept while the pair was stopped go first, in the order they were kept, each exactly
+        // as it would have been delivered then — the dossier as the tool's, the verdict as the
+        // supervisor's.
+        foreach (var kept in wake.Alarms.Where(a => a.Kind is AlarmKind.HeldLetter))
+        {
+            var from = kept.LetterFrom ?? (wake.Chair is ChairKind.Worker ? ChairKind.Supervisor : ChairKind.Worker);
+            var kind = kept.LetterFrom is null ? LetterKind.FromChair : LetterKind.FromTool;
+            var sent = _courier.Send(from, wake.Chair, kept.Letter ?? string.Empty, kind).Delivered;
+            said.Add($"{wake.Chair}: kept letter {kept.Id} " + (sent ? "delivered" : "typed, not yet confirmed"));
+        }
+
         if (wake.Held is { } held)
         {
             var opened = OpenHeldTurn(held);
             var letter = (held.Letter ?? string.Empty) + Environment.NewLine + Environment.NewLine + WakeCall.HeldNote(held, wake.Now);
             var landed = _courier.Send(ChairKind.Supervisor, ChairKind.Worker, letter).Delivered;
-            _watch.Touch(ChairKind.Worker);
 
-            return $"worker: the held mission {held.Id} " + (landed ? "delivered" : "typed, not yet confirmed") +
-                   (opened is null ? "; a turn was already open, so none was opened" : $"; turn {opened} opened");
+            said.Add($"worker: the held mission {held.Id} " + (landed ? "delivered" : "typed, not yet confirmed") +
+                     (opened is null ? "; a turn was already open, so none was opened" : $"; turn {opened} opened"));
         }
 
-        var call = WakeCall.Render(wake, _alarms.CadenceOf(wake.Chair)?.At);
-        var delivered = _courier.Send(wake.Chair, wake.Chair, call, LetterKind.FromTool).Delivered;
-        _watch.Touch(wake.Chair);
+        var calls = wake.Alarms.Where(a => a.Kind is AlarmKind.Nap or AlarmKind.Cadence).ToList();
+        if (calls.Count > 0)
+        {
+            var call = WakeCall.Render(wake with { Alarms = calls }, _alarms.CadenceOf(wake.Chair)?.At);
+            var delivered = _courier.Send(wake.Chair, wake.Chair, call, LetterKind.FromTool).Delivered;
 
-        return $"{wake.Chair}: woken for {string.Join(", ", wake.Alarms.Select(a => a.Id))}" +
-               (delivered ? string.Empty : " — typed, not yet confirmed");
+            said.Add($"{wake.Chair}: woken for {string.Join(", ", calls.Select(a => a.Id))}" +
+                     (delivered ? string.Empty : " — typed, not yet confirmed"));
+        }
+
+        _watch.Touch(wake.Chair);
+        return string.Join("; ", said);
     }
 
     /// <summary>Opens the worker's next turn for a held mission, the way a verdict would have.</summary>
