@@ -27,4 +27,12 @@
     <EmbeddedResource Include="Localization\Strings.pt.json" WithCulture="false" LogicalName="Sisyphos.Core.Strings.pt.json" />
   </ItemGroup>
 
+  <!-- The operator's standing order, as the playbooks the chairs open. Same two attributes as the
+       string tables and for the same reason: without them a name that happens to look like
+       name.culture.ext compiles into a satellite, and the playbook is simply not there at run time.
+       PlaybookTests.Every_playbook_ships_and_says_when_to_use_it fails if any stops loading. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Playbooks\*.md" WithCulture="false" LogicalName="Sisyphos.Core.Playbooks.%(Filename)%(Extension)" />
+  </ItemGroup>
+
 </Project>

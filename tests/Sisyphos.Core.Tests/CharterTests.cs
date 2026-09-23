@@ -262,12 +262,16 @@ public sealed class CharterTests
         using var space = TestWorkspace.Create();
         var order = Store(space).EnsureSeeded(Objective).OrderOfWork;
 
-        Assert.Equal(5, order.Count);
-        Assert.StartsWith("Build", order[0], StringComparison.Ordinal);
-        Assert.StartsWith("Hunt", order[1], StringComparison.Ordinal);
-        Assert.StartsWith("Fix", order[2], StringComparison.Ordinal);
-        Assert.StartsWith("Extend", order[3], StringComparison.Ordinal);
-        Assert.StartsWith("Repeat", order[4], StringComparison.Ordinal);
+        // Plan, research and polish joined on 23/09/2026 — the operator asked for a PRD first, for
+        // research on what people want, and for the app and its README to look like a product.
+        Assert.Equal(7, order.Count);
+        Assert.StartsWith("Plan", order[0], StringComparison.Ordinal);
+        Assert.StartsWith("Build", order[1], StringComparison.Ordinal);
+        Assert.StartsWith("Hunt", order[2], StringComparison.Ordinal);
+        Assert.StartsWith("Fix", order[3], StringComparison.Ordinal);
+        Assert.StartsWith("Extend", order[4], StringComparison.Ordinal);
+        Assert.StartsWith("Polish", order[5], StringComparison.Ordinal);
+        Assert.StartsWith("Repeat", order[6], StringComparison.Ordinal);
     }
 
     [Fact]

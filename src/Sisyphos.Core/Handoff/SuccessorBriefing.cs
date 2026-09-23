@@ -3,6 +3,7 @@ using System.Text;
 using Sisyphos.Core.Delegation;
 using Sisyphos.Core.Pair;
 using Sisyphos.Core.Safety;
+using Sisyphos.Core.Skills;
 using Sisyphos.Core.Triage;
 
 namespace Sisyphos.Core.Handoff;
@@ -110,6 +111,12 @@ public static class SuccessorBriefing
         text.AppendLine();
         text.AppendLine("=== 8. YOUR WORDS BECOME THE OPERATOR'S HISTORY ===");
         text.AppendLine(Voice(packet.Chair));
+
+        text.AppendLine();
+        text.AppendLine("=== 9. THE OPERATOR'S PLAYBOOKS, IN .claude/skills ===");
+        text.AppendLine("Open the one that fits before you start the work it describes. They are the operator's");
+        text.AppendLine("standing order, not suggestions, and they are not yours to edit.");
+        text.AppendLine(Playbooks.Index());
 
         text.AppendLine();
         text.AppendLine("Close your turn with `sisyphos turn`, never with prose. Fill in --unsure.");

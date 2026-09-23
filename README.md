@@ -276,6 +276,25 @@ raise capability. Changing them means editing SISYPHOS itself, by hand, as the o
 
 `amend --clause <name> --raises "<capability>"` changes everything else.
 
+### 5. What the pair knows how to do: the playbooks
+
+`start` installs six playbooks into the project's `.claude/skills/`, where every Claude Code session
+sees them by name and opens the one that fits:
+
+| Playbook | When a chair opens it |
+|---|---|
+| `sisyphos-new-app` | building from nothing: PRD first, a real gate before any feature, one commit per update in your voice |
+| `sisyphos-clock` | anything that happens at a time: candle closes, CI runs, market opens — sleep, don't poll |
+| `sisyphos-markets` | trading: paper first, your written limits, keys that cannot withdraw, results read from the exchange, a bot that obeys STOP |
+| `sisyphos-hunt` | hunting bugs with a shape — the inputs and conditions that break real software — instead of reading and declaring it fine |
+| `sisyphos-research` | deciding what to build next from what people actually ask for, with the source cited |
+| `sisyphos-looks` | making the app and its README look like a product, from real screenshots |
+
+They are your standing order, so they are reinstalled whole on every start — a chair that edits one
+gets it put back — and they are excluded in `.git/info/exclude`, so the app you publish does not
+carry SISYPHOS's playbooks in its history. The seeded Charter's order of work names them: **plan,
+build, hunt, fix, extend, polish, repeat.**
+
 ## Opening the chairs
 
 ```powershell

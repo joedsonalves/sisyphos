@@ -4,6 +4,7 @@ using Sisyphos.Core.Buttons;
 using Sisyphos.Core.Delegation;
 using Sisyphos.Core.Git;
 using Sisyphos.Core.Pair;
+using Sisyphos.Core.Skills;
 using Sisyphos.Core.Workspace;
 
 namespace Sisyphos.Core.Launch;
@@ -105,6 +106,7 @@ public sealed class StandingStart(SisyphosPaths paths, FolderTrust? trust = null
         steps.Add(Trust());
         steps.Add(Charter(objective));
         steps.Add(Pair());
+        steps.Add(Playbook());
 
         if (handsOff)
         {
@@ -162,6 +164,16 @@ public sealed class StandingStart(SisyphosPaths paths, FolderTrust? trust = null
 
         store.EnsureSeeded(objective);
         return new StartStep("charter", true, "Seeded from what you said. The supervisor rewrites it as it learns.");
+    }
+
+    /// <remarks>
+    /// After the repository exists, because the playbooks are excluded in this clone's
+    /// <c>.git/info/exclude</c> — and a clone that does not exist yet has no exclude to write to.
+    /// </remarks>
+    private StartStep Playbook()
+    {
+        var installed = Playbooks.Install(paths);
+        return new StartStep("playbooks", installed.Installed.Count > 0, installed.Says);
     }
 
     private StartStep Publish(PublicationChoice? choice)
