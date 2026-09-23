@@ -438,6 +438,22 @@ back by the bridge, and says so.
 `recover` reopens what is gone and resumes the session that was in it — not just re-adopting a
 window that is still there, which is what a power cut leaves you without.
 
+### Coming back by itself after a reboot
+
+`serve` recovers the pair when it starts — but after a Windows update at 3 a.m. nothing starts it.
+
+```powershell
+& $S autostart --on        # from an elevated terminal; or pass --autostart to start
+& $S autostart             # is it registered, and what does it run
+& $S autostart --off
+```
+
+It registers a Task Scheduler task for this project that runs a minute after you log on, elevated
+(the broker has to be, or it cannot type into the chairs), with no time limit (the default would kill
+the bridge after 72 hours). What it runs is `.sisyphos\launch\autostart.cmd`, and the task itself is
+`.sisyphos\launch\autostart.xml` — both readable before Windows ever runs them. A `STOP` left in place
+stays in force across the reboot.
+
 ## SISYPHOS working on SISYPHOS
 
 You cannot compile over the binary that is running the loop, so the reflexive case builds in a

@@ -102,6 +102,7 @@ internal static class Program
             "clock" => Clock(args),
             "stop" => Stop(paths, args),
             "publish" => Publish(paths, args),
+            "autostart" => AutostartVerb(paths, args),
             "go" => Go(paths, args),
             "quota" => Quota(paths, args),
             "journal" => Talk(paths, args.Contains("--push") ? "POST" : "GET", "journal", null),
@@ -1182,6 +1183,77 @@ internal static class Program
         return 0;
     }
 
+    /// <summary>
+    /// Whether the pair for this project comes back by itself at logon, after a reboot or a power cut.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ It changes this machine — a scheduled task — so it is the operator's, and refused inside a
+    /// chair like every other verb that is. The task and its launcher are both written under
+    /// <c>.sisyphos/launch/</c> first, so what Windows will run is readable before it runs.
+    /// </remarks>
+    private static int AutostartVerb(SisyphosPaths paths, string[] args)
+    {
+        var name = Autostart.TaskName(paths);
+
+        if ((args.Contains("--on") || args.Contains("--off")) &&
+            Environment.GetEnvironmentVariable("SISYPHOS_CHAIR") is { Length: > 0 } chair)
+        {
+            Console.Error.WriteLine($"This is the {chair} chair. What runs on this machine at logon is the operator's to decide.");
+            return 2;
+        }
+
+        if (args.Contains("--off"))
+        {
+            var deleted = Shell.Run("schtasks", ["/Delete", "/TN", name, "/F"], paths.RepositoryRoot, TimeSpan.FromSeconds(30));
+            Console.WriteLine(deleted.Ok
+                ? $"Removed '{name}'. After a reboot nothing brings this pair back until you start it."
+                : $"'{name}' could not be removed: {deleted.Tail(2)}");
+            return deleted.Ok ? 0 : 1;
+        }
+
+        if (args.Contains("--on"))
+        {
+            return Register(paths, enabled: !args.Contains("--disabled")) ? 0 : 1;
+        }
+
+        var query = Shell.Run("schtasks", ["/Query", "/TN", name, "/FO", "LIST"], paths.RepositoryRoot, TimeSpan.FromSeconds(30));
+        Console.WriteLine(query.Ok
+            ? query.Output.Trim()
+            : $"'{name}' is not registered: after a reboot, nothing brings this pair back. `sisyphos autostart --on` does.");
+        return 0;
+    }
+
+    /// <summary>Writes the launcher and the task, then asks Task Scheduler to take it.</summary>
+    /// <param name="enabled">False registers it without it ever running — to try the registration itself.</param>
+    private static bool Register(SisyphosPaths paths, bool enabled)
+    {
+        var name = Autostart.TaskName(paths);
+        var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "sisyphos.exe");
+
+        Directory.CreateDirectory(paths.LaunchDirectory);
+        File.WriteAllText(
+            Autostart.LauncherFile(paths),
+            Autostart.Launcher(paths, exe, new SelfBuild(paths).ThisIsTheToolItself()).ReplaceLineEndings("\r\n"),
+            new UTF8Encoding(false));
+
+        // UTF-16 with a BOM, because the XML says so and Task Scheduler believes it.
+        var xml = Path.Combine(paths.LaunchDirectory, "autostart.xml");
+        File.WriteAllText(xml, Autostart.TaskXml(paths, $"{Environment.UserDomainName}\\{Environment.UserName}", enabled), Encoding.Unicode);
+
+        var created = Shell.Run("schtasks", ["/Create", "/TN", name, "/XML", xml, "/F"], paths.RepositoryRoot, TimeSpan.FromSeconds(30));
+        if (!created.Ok)
+        {
+            Console.Error.WriteLine($"Task Scheduler refused '{name}': {created.Tail(2)}");
+            Console.Error.WriteLine("It runs at the highest level, so registering it needs an elevated terminal.");
+            return false;
+        }
+
+        Console.WriteLine($"registered  {name}{(enabled ? string.Empty : "  (disabled: it will never run)")}");
+        Console.WriteLine($"runs        {Autostart.LauncherFile(paths)}");
+        Console.WriteLine("            a minute after you log on, elevated, with no time limit — the bridge brings the chairs back itself");
+        return true;
+    }
+
     /// <summary>What `sleep` and `cadence` send: when, why, and who is asking.</summary>
     private static object WakeBody(string[] args) => new
     {
@@ -1953,6 +2025,8 @@ internal static class Program
                      [--local | --push | --pr] [--public]      where accepted work goes (default: a PR on
                                                                a private GitHub repository, when gh is ready)
               publish [--local | --push | --pr] [--public]      shows or changes where accepted work goes
+              autostart [--on | --off]                          brings the pair back by itself at logon
+                                                                (start --autostart does it too; needs elevation)
               open   --chair supervisor|worker [--root <dir>]   opens the chair's window
               close  --chair supervisor|worker [--root <dir>]   closes it, by window, never by process
               trust  [--grant] [--because "<why>"]               whether Claude Code opens here without asking
@@ -2161,6 +2235,11 @@ internal static class Program
                      github: new GitHubCli()))
         {
             Console.WriteLine($"{step.Name,-10}{(step.Done ? "set" : "kept")}  {step.Says}");
+        }
+
+        if (args.Contains("--autostart"))
+        {
+            Console.WriteLine($"{"autostart",-10}{(Register(paths, enabled: true) ? "set" : "FAILED")}  at every logon, the pair for this project comes back by itself");
         }
 
         if (!new CharterStore(paths).Read().Exists)
