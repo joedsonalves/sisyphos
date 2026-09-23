@@ -167,6 +167,67 @@ public sealed class ChairPulseTests
         Assert.Equal("Now the tests.", felt.LastSaid);
     }
 
+    // ---- what it ran, and when it last wrote ------------------------------------------------
+
+    private static string Ran(string tool, string command, DateTimeOffset at) =>
+        $"{{\"type\":\"assistant\",\"timestamp\":\"{at:O}\",\"message\":{{\"content\":[" +
+        $"{{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"{tool}\",\"input\":{{\"command\":\"{command}\",\"description\":\"x\"}}}}]}}}}";
+
+    [Fact]
+    public void The_commands_a_chair_ran_in_its_own_shell_are_read_without_being_reported()
+    {
+        // ⚠️ The destructive-git wire used to see only what a chair chose to post to the bridge. The
+        // transcript records every shell call the session makes, in either shell it has.
+        using var space = TestWorkspace.Create();
+        var rig = Build(space);
+        Transcript(
+            rig,
+            ChairKind.Worker,
+            Said("Cleaning up before the next attempt."),
+            Ran("Bash", "git reset --hard HEAD~2", Noon.AddMinutes(1)),
+            Ran("PowerShell", "dotnet test tests/Sisyphos.Core.Tests", Noon.AddMinutes(2)),
+            Asked);
+
+        var ran = rig.Pulse.Read(ChairKind.Worker, rig.Home).Ran;
+
+        Assert.Equal(["git reset --hard HEAD~2", "dotnet test tests/Sisyphos.Core.Tests"], ran.Select(r => r.Command));
+        Assert.Equal(Noon.AddMinutes(1), ran[0].At);
+    }
+
+    [Fact]
+    public void A_tool_call_that_is_not_a_shell_is_not_a_command()
+    {
+        using var space = TestWorkspace.Create();
+        var rig = Build(space);
+        Transcript(rig, ChairKind.Worker, Ran("Read", "not a command at all", Noon), Asked);
+
+        Assert.Empty(rig.Pulse.Read(ChairKind.Worker, rig.Home).Ran);
+    }
+
+    [Fact]
+    public void The_last_time_the_transcript_was_written_is_readable_as_a_heartbeat()
+    {
+        using var space = TestWorkspace.Create();
+        var rig = Build(space);
+        Transcript(rig, ChairKind.Worker, Said("working"));
+
+        rig.Pulse.Read(ChairKind.Worker, rig.Home);
+        var beat = rig.Pulse.LastWritten(ChairKind.Worker);
+
+        Assert.NotNull(beat);
+        Assert.InRange(DateTimeOffset.UtcNow - beat!.Value, TimeSpan.Zero, TimeSpan.FromMinutes(1));
+    }
+
+    [Fact]
+    public void A_chair_with_no_transcript_has_no_heartbeat()
+    {
+        using var space = TestWorkspace.Create();
+        var rig = Build(space);
+        rig.Host.Seat(ChairKind.Worker);
+
+        Assert.Null(rig.Pulse.LastWritten(ChairKind.Worker));
+    }
+
     // ---- coming back ------------------------------------------------------------------------
 
     [Fact]

@@ -27,12 +27,26 @@ public sealed class PairWatch(SisyphosHost host, RepoFacts repo)
     private readonly Lock _gate = new();
     private readonly Dictionary<string, DateTimeOffset> _lastActivity = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<string>> _commands = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<string>> _commandsSeen = new(StringComparer.Ordinal);
     private readonly HashSet<string> _alreadyReported = new(StringComparer.Ordinal);
     private readonly TimeProvider _clock = host.Clock;
     private DateTimeOffset? _gateBrokenSince;
 
     /// <summary>Raised the first time a wire is touched in a turn.</summary>
     public event Action<ChairKind, TripwireHit>? Tripped;
+
+    /// <summary>
+    /// When a chair last showed a sign of life that nobody had to report — its transcript being
+    /// written. Null when it cannot be read.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Without this, silence was the age of the turn: nothing in production ever recorded
+    /// activity, so <c>gone-quiet</c> reported "nothing for 360 minutes" about a worker that had
+    /// committed thirty seconds earlier. Right by arithmetic accident on the night it was measured,
+    /// and a wire that is right by accident is indistinguishable from one that measures — until the
+    /// afternoon it shouts five times over a chair that is working.
+    /// </remarks>
+    public Func<ChairKind, DateTimeOffset?>? Heartbeat { get; init; }
 
     /// <summary>Paths the current mission named, per chair. Empty means the mission named none.</summary>
     private readonly Dictionary<ChairKind, IReadOnlyList<string>> _mission = [];
@@ -57,6 +71,60 @@ public sealed class PairWatch(SisyphosHost host, RepoFacts repo)
             }
 
             _commands[chair.ToString()] = [];
+            _commandsSeen[chair.ToString()] = new HashSet<string>(StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// Takes the commands the tool read out of a chair's own transcript.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Read, not reported, and that is the whole reason this exists beside
+    /// <see cref="CommandRun"/>. A chair typing <c>git reset --hard</c> in its own shell used to be
+    /// caught only if it decided to say so — the clause that protects the operator's ability to
+    /// undo anything was, on the watching side, resting on the word of the one being watched.
+    ///
+    /// The transcript tail is re-read on every sweep, so the same command arrives many times; each
+    /// counts once. A command issued before the turn opened belongs to the previous turn and is not
+    /// charged to this one.
+    /// </remarks>
+    public void Saw(ChairKind chair, IEnumerable<SeenCommand> commands)
+    {
+        var opened = host.ChairFor(chair).OpenTurn?.OpenedAt;
+        if (opened is null)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            var key = chair.ToString();
+            if (!_commandsSeen.TryGetValue(key, out var seen))
+            {
+                seen = new HashSet<string>(StringComparer.Ordinal);
+                _commandsSeen[key] = seen;
+            }
+
+            if (!_commands.TryGetValue(key, out var list))
+            {
+                list = [];
+                _commands[key] = list;
+            }
+
+            foreach (var command in commands.Where(c => c.At >= opened))
+            {
+                if (!seen.Add($"{command.At:O}|{command.Command}"))
+                {
+                    continue;
+                }
+
+                list.Add(command.Command);
+
+                if (!_lastActivity.TryGetValue(key, out var last) || command.At > last)
+                {
+                    _lastActivity[key] = command.At;
+                }
+            }
         }
     }
 
@@ -99,16 +167,23 @@ public sealed class PairWatch(SisyphosHost host, RepoFacts repo)
     {
         var seat = host.ChairFor(chair);
         var now = _clock.GetUtcNow();
+        var beat = Beat(chair);
 
         lock (_gate)
         {
-            var since = _lastActivity.TryGetValue(chair.ToString(), out var last) ? last : seat.OpenTurn?.OpenedAt ?? now;
+            // Quiet is counted from the LATEST sign of life, whichever kind it was: something the
+            // tool was told, the transcript being written, or the turn itself opening. Taking the
+            // first that happened to exist is how the age of a turn got reported as silence.
+            var since = Latest(
+                _lastActivity.TryGetValue(chair.ToString(), out var last) ? last : (DateTimeOffset?)null,
+                beat,
+                seat.OpenTurn?.OpenedAt) ?? now;
 
             return new WatchState(
                 chair,
                 seat.OpenTurn,
                 seat.OpenTurn is { } open ? now - open.OpenedAt : TimeSpan.Zero,
-                now - since,
+                since < now ? now - since : TimeSpan.Zero,
                 repo.Read(),
                 _commands.TryGetValue(chair.ToString(), out var ran) ? [.. ran] : [],
                 _gateBrokenSince is { } broken ? now - broken : null,
@@ -149,6 +224,34 @@ public sealed class PairWatch(SisyphosHost host, RepoFacts repo)
         }
 
         return fresh;
+    }
+
+    private DateTimeOffset? Beat(ChairKind chair)
+    {
+        try
+        {
+            return Heartbeat?.Invoke(chair);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // A beat that cannot be read is no beat, never a reason to lose the sweep.
+            return null;
+        }
+    }
+
+    private static DateTimeOffset? Latest(params DateTimeOffset?[] stamps)
+    {
+        DateTimeOffset? latest = null;
+
+        foreach (var stamp in stamps)
+        {
+            if (stamp is { } value && (latest is null || value > latest))
+            {
+                latest = value;
+            }
+        }
+
+        return latest;
     }
 
     /// <summary>How a wire reaches the supervisor: as a measured fact, labelled as the tool's.</summary>

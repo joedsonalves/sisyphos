@@ -19,10 +19,24 @@ namespace Sisyphos.Core.Watch;
 /// resets its own "already told this chair" marker, which is a pair parked for ever by the very
 /// thing meant to bring it back.
 /// </remarks>
-public sealed record Pulse(bool Measured, string LastSaid, bool Waiting, QuotaSignal Wall, DateTimeOffset? WallAt = null)
+public sealed record Pulse(
+    bool Measured,
+    string LastSaid,
+    bool Waiting,
+    QuotaSignal Wall,
+    DateTimeOffset? WallAt = null,
+    IReadOnlyList<SeenCommand>? Commands = null)
 {
     public static Pulse None { get; } = new(false, string.Empty, false, QuotaSignal.None);
+
+    /// <summary>Commands the session ran in its own shell, read from the transcript. Never empty-null.</summary>
+    public IReadOnlyList<SeenCommand> Ran => Commands ?? [];
 }
+
+/// <summary>A command a chair ran, as its own transcript recorded it.</summary>
+/// <param name="Command">The command line, verbatim.</param>
+/// <param name="At">When the transcript says it was issued.</param>
+public sealed record SeenCommand(string Command, DateTimeOffset At);
 
 /// <summary>
 /// Reads a chair's own transcript for the things the session cannot report about itself.
@@ -80,6 +94,7 @@ public sealed class ChairPulse(SisyphosHost host, CeilingWatch ceiling)
         }
 
         var said = new List<(string Text, DateTimeOffset At)>();
+        var ran = new List<SeenCommand>();
         var asked = false;
 
         foreach (var line in lines)
@@ -127,6 +142,16 @@ public sealed class ChairPulse(SisyphosHost host, CeilingWatch ceiling)
                 {
                     asked = true;
                 }
+
+                // ⚠️ What the session ran in its own shell, read here rather than reported. The
+                // destructive-git wire used to see only commands a chair chose to post to the
+                // bridge — and the command that most needs seeing is the one a session in trouble
+                // is least inclined to mention. Measured 07/09/2026: the wire that guards I4 was, on
+                // the watching side, resting on the word of the thing being watched.
+                if (Shell(part) is { } command)
+                {
+                    ran.Add(new SeenCommand(command, When(entry)));
+                }
             }
         }
 
@@ -153,8 +178,54 @@ public sealed class ChairPulse(SisyphosHost host, CeilingWatch ceiling)
             }
         }
 
-        return new Pulse(true, lastSaid, asked, wall, wallAt);
+        return new Pulse(true, lastSaid, asked, wall, wallAt, ran);
     }
+
+    /// <summary>
+    /// When this chair's transcript was last written, which is the heartbeat nobody has to report.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ The silence wire used to be the age of the turn with a different name. Measured
+    /// 07/09/2026: <c>gone-quiet</c> fired five times in twenty minutes over a worker that had saved
+    /// two files forty-five seconds earlier, each time claiming a silence equal to the turn's age to
+    /// the minute — because nothing in production ever recorded activity. Claude Code writes the
+    /// transcript as the session works, so its modification time is a beat measured by the tool
+    /// and owed to nobody's goodwill.
+    ///
+    /// Only a stat, never a read: this is asked on every sweep.
+    /// </remarks>
+    public DateTimeOffset? LastWritten(ChairKind chair)
+    {
+        if (host.ChairFor(chair).Current is not { } session ||
+            ceiling.Trail.TranscriptFor(chair, session.Id) is not { } transcript)
+        {
+            return null;
+        }
+
+        try
+        {
+            var file = new FileInfo(transcript);
+            return file.Exists ? new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero) : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The command line of a shell tool call, or null for anything else.</summary>
+    private static string? Shell(JsonElement part) =>
+        part.TryGetProperty("type", out var type) &&
+        string.Equals(type.GetString(), "tool_use", StringComparison.Ordinal) &&
+        part.TryGetProperty("name", out var name) &&
+        name.GetString() is "Bash" or "PowerShell" &&
+        part.TryGetProperty("input", out var input) &&
+        input.ValueKind is JsonValueKind.Object &&
+        input.TryGetProperty("command", out var command) &&
+        command.ValueKind is JsonValueKind.String &&
+        command.GetString() is { Length: > 0 } line
+            ? line
+            : null;
 
     /// <summary>When the line was written, as the transcript recorded it.</summary>
     private DateTimeOffset When(JsonElement entry) =>

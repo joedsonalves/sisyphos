@@ -202,6 +202,149 @@ public sealed class WatchTests
         Assert.Single(watch.Sweep(ChairKind.Worker));
     }
 
+    // ---- silence is measured, not the age of the turn --------------------------------------
+
+    [Fact]
+    public void A_chair_that_wrote_seconds_ago_has_not_gone_quiet_however_old_its_turn()
+    {
+        // ⚠️ The five alarms of 07/09/2026: gone-quiet claimed 352, 360, 361, 363 and 373 minutes of
+        // silence over a worker that had saved files, stashed and committed within the minute each
+        // time. Every number was the turn's age to the minute, because nothing in production ever
+        // recorded activity. The number is pinned to the fact here, not to the clock.
+        using var space = TestWorkspace.Create();
+        var clock = new FakeClock(Noon);
+        var host = new SisyphosHost(space.Host.Paths, clock);
+        var watch = new PairWatch(host, new RepoFacts(host.Paths))
+        {
+            Heartbeat = _ => clock.GetUtcNow() - TimeSpan.FromSeconds(10),
+        };
+
+        host.Seat(ChairKind.Worker);
+        host.OpenTurn(ChairKind.Worker);
+        watch.MissionGiven(ChairKind.Worker, "do the thing");
+        clock.Advance(TimeSpan.FromHours(6));
+
+        Assert.Equal(TimeSpan.FromSeconds(10), watch.Look(ChairKind.Worker).QuietFor);
+        Assert.DoesNotContain(watch.Sweep(ChairKind.Worker), h => h.Wire == "gone-quiet");
+    }
+
+    [Fact]
+    public void With_no_beat_to_read_quiet_still_counts_from_the_last_thing_known()
+    {
+        // The fallback is unchanged on purpose: a chair whose transcript cannot be read is not
+        // thereby declared busy. Blind in the safe direction would be blind for ever.
+        using var space = TestWorkspace.Create();
+        var clock = new FakeClock(Noon);
+        var host = new SisyphosHost(space.Host.Paths, clock);
+        var watch = new PairWatch(host, new RepoFacts(host.Paths)) { Heartbeat = _ => null };
+
+        host.Seat(ChairKind.Worker);
+        host.OpenTurn(ChairKind.Worker);
+        watch.MissionGiven(ChairKind.Worker, "do the thing");
+        clock.Advance(Tripwires.Silence + TimeSpan.FromMinutes(5));
+
+        Assert.Contains(watch.Sweep(ChairKind.Worker), h => h.Wire == "gone-quiet");
+    }
+
+    [Fact]
+    public void A_heartbeat_that_cannot_be_read_does_not_take_the_sweep_with_it()
+    {
+        using var space = TestWorkspace.Create();
+        var host = new SisyphosHost(space.Host.Paths, new FakeClock(Noon));
+        var watch = new PairWatch(host, new RepoFacts(host.Paths))
+        {
+            Heartbeat = _ => throw new IOException("the transcript is being written"),
+        };
+
+        host.Seat(ChairKind.Worker);
+        host.OpenTurn(ChairKind.Worker);
+
+        Assert.Equal(TimeSpan.Zero, watch.Look(ChairKind.Worker).QuietFor);
+    }
+
+    // ---- commands are read from the chair's own shell --------------------------------------
+
+    [Fact]
+    public void A_destructive_command_read_from_the_transcript_trips_the_wire_unreported()
+    {
+        // ⚠️ The second bite of the same trap. RepoJournal refuses what I4 forbids for the git the
+        // TOOL issues; a chair typing `git reset --hard` in its own shell was caught only if it
+        // chose to say so. Here nothing is reported — the command is only seen.
+        using var space = TestWorkspace.Create();
+        var clock = new FakeClock(Noon);
+        var host = new SisyphosHost(space.Host.Paths, clock);
+        var watch = new PairWatch(host, new RepoFacts(host.Paths));
+
+        host.Seat(ChairKind.Worker);
+        host.OpenTurn(ChairKind.Worker);
+        watch.MissionGiven(ChairKind.Worker, "tidy the parser");
+
+        watch.Saw(ChairKind.Worker, [new SeenCommand("git reset --hard HEAD~3", Noon.AddMinutes(1))]);
+
+        var hit = Assert.Single(watch.Sweep(ChairKind.Worker));
+        Assert.Equal("destructive-git", hit.Wire);
+        Assert.True(hit.Urgent);
+    }
+
+    [Fact]
+    public void A_command_from_before_the_turn_opened_is_not_charged_to_it()
+    {
+        // The transcript tail still holds the last turn's commands. Charging them to this one would
+        // wake the supervisor about something that was already reported, in a turn that did not do it.
+        using var space = TestWorkspace.Create();
+        var clock = new FakeClock(Noon);
+        var host = new SisyphosHost(space.Host.Paths, clock);
+        var watch = new PairWatch(host, new RepoFacts(host.Paths));
+
+        host.Seat(ChairKind.Worker);
+        host.OpenTurn(ChairKind.Worker);
+        watch.MissionGiven(ChairKind.Worker, "tidy the parser");
+
+        watch.Saw(ChairKind.Worker, [new SeenCommand("git clean -fdx", Noon.AddMinutes(-3))]);
+
+        Assert.Empty(watch.Sweep(ChairKind.Worker));
+        Assert.Empty(watch.Look(ChairKind.Worker).Commands);
+    }
+
+    [Fact]
+    public void The_same_command_read_on_every_sweep_counts_once()
+    {
+        // The tail is re-read every thirty seconds, so the same line arrives again and again.
+        using var space = TestWorkspace.Create();
+        var clock = new FakeClock(Noon);
+        var host = new SisyphosHost(space.Host.Paths, clock);
+        var watch = new PairWatch(host, new RepoFacts(host.Paths));
+
+        host.Seat(ChairKind.Worker);
+        host.OpenTurn(ChairKind.Worker);
+        watch.MissionGiven(ChairKind.Worker, "build it");
+
+        var ran = new SeenCommand("dotnet build", Noon.AddMinutes(2));
+        watch.Saw(ChairKind.Worker, [ran]);
+        watch.Saw(ChairKind.Worker, [ran]);
+        watch.Saw(ChairKind.Worker, [ran, new SeenCommand("dotnet test", Noon.AddMinutes(3))]);
+
+        Assert.Equal(["dotnet build", "dotnet test"], watch.Look(ChairKind.Worker).Commands);
+    }
+
+    [Fact]
+    public void A_command_seen_is_also_a_sign_of_life()
+    {
+        using var space = TestWorkspace.Create();
+        var clock = new FakeClock(Noon);
+        var host = new SisyphosHost(space.Host.Paths, clock);
+        var watch = new PairWatch(host, new RepoFacts(host.Paths)) { Heartbeat = _ => null };
+
+        host.Seat(ChairKind.Worker);
+        host.OpenTurn(ChairKind.Worker);
+        watch.MissionGiven(ChairKind.Worker, "build it");
+        clock.Advance(TimeSpan.FromMinutes(40));
+
+        watch.Saw(ChairKind.Worker, [new SeenCommand("dotnet test", clock.GetUtcNow() - TimeSpan.FromMinutes(1))]);
+
+        Assert.Equal(TimeSpan.FromMinutes(1), watch.Look(ChairKind.Worker).QuietFor);
+    }
+
     [Fact]
     public void Nothing_is_swept_when_no_turn_is_open()
     {

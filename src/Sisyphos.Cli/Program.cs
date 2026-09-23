@@ -612,7 +612,11 @@ internal static class Program
         // window belongs to whom, because the chair's name is on disk and the window is on screen.
         var launcher = new PairLauncher(host, new WindowsChairWindows(), new ChairLaunchPlanner(paths), new FolderTrust());
 
-        var watch = new PairWatch(host, new RepoFacts(paths));
+        // ⚠️ What a chair cannot report about itself, read from its own transcript: the wall, the
+        // question it stopped on, the commands it ran, and the last time it wrote anything at all.
+        // Built before the watch because the watch's sense of silence comes from it.
+        var pulse = new ChairPulse(host, ceiling);
+        var watch = new PairWatch(host, new RepoFacts(paths)) { Heartbeat = pulse.LastWritten };
 
         // ⚠️ Not just Resume + Adopt, which is what this was and which is why a power cut ended the
         // night. Adopt finds a window that is still there; after a cut there is none, and the old
@@ -756,19 +760,14 @@ internal static class Program
             TimeSpan.FromMinutes(2),
             TimeSpan.FromMinutes(2));
 
-        // The sweep is the cheap half of the second rule: it runs for ever, costs nothing, and only
-        // speaks when a wire is touched for the first time in a turn.
-        var pulse = new ChairPulse(host, ceiling);
-
         // ⚠️ What a chair cannot report about itself, read from its own transcript.
         //
         // Measured 07/09/2026: both chairs hit the account's rolling limit at 08:26, were told the
         // window reset at 11:50, and at 13:57 the tool still said "Not parked. Work." with a turn
         // open for 5h44m. Nothing was broken — the wall was simply expected to arrive through the
         // bridge, from a session that by definition can no longer run a command.
-        void Feel(ChairKind chair)
+        void Feel(ChairKind chair, Pulse felt)
         {
-            var felt = pulse.Read(chair);
             if (!felt.Measured)
             {
                 return;
@@ -843,6 +842,8 @@ internal static class Program
             return $"the window reopened; it has been told to carry on.";
         }
 
+        // The sweep is the cheap half of the second rule: it runs for ever, costs nothing, and only
+        // speaks when a wire is touched for the first time in a turn.
         using var sweeping = new Timer(
             _ =>
             {
@@ -850,8 +851,13 @@ internal static class Program
                 {
                     try
                     {
+                        // The transcript is read once per sweep and feeds both halves: the commands
+                        // the chair ran go to the wires before they are checked, and the rest is
+                        // what the chair cannot say about itself.
+                        var felt = pulse.Read(chair);
+                        watch.Saw(chair, felt.Ran);
                         watch.Sweep(chair);
-                        Feel(chair);
+                        Feel(chair, felt);
                     }
                     catch (Exception e) when (e is IOException or InvalidOperationException)
                     {
