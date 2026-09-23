@@ -96,6 +96,14 @@ public sealed class ChairLaunchPlanner(SisyphosPaths paths)
 
         var script = new StringBuilder();
         script.AppendLine("@echo off");
+
+        // ⚠️ Before any line that carries a path. The file is written as UTF-8 and cmd.exe reads a
+        // batch file in the console's code page — 850 in a fresh window on this machine — so a project
+        // in "app de hábitos" was a `cd` into a folder that does not exist, and every variable set
+        // below carried the path in mojibake: SISYPHOS_ROOT, and SISYPHOS_STOP_FILE, which is where a
+        // bot looks for the operator's stop. Measured 23/09/2026 with the console forced to 850.
+        // cmd decodes each line as it reads it, so switching here changes every line after this one.
+        script.AppendLine("chcp 65001 >nul");
         script.AppendLine("rem SISYPHOS chair launcher. Generated per session; read it, it is the whole truth.");
 
         foreach (var name in EnvironmentWash.Poisoned(inheritedNames ?? EnvironmentWash.PoisonedHere()))
