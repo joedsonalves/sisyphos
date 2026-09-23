@@ -103,6 +103,7 @@ internal static class Program
             "stop" => Stop(paths, args),
             "publish" => Publish(paths, args),
             "autostart" => AutostartVerb(paths, args),
+            "report" => Report(paths, args),
             "go" => Go(paths, args),
             "quota" => Quota(paths, args),
             "journal" => Talk(paths, args.Contains("--push") ? "POST" : "GET", "journal", null),
@@ -1183,6 +1184,21 @@ internal static class Program
         return 0;
     }
 
+    /// <summary>What the operator reads in the morning. Read from disk; asks no chair anything.</summary>
+    private static int Report(SisyphosPaths paths, string[] args)
+    {
+        var window = TimeSpan.FromHours(12);
+        if (Argument(args, "--since") is { } since && !Durations.TryParse(since, out window))
+        {
+            Console.Error.WriteLine($"'{since}' is not a span of time. Write it like 12h, 3d or 90m.");
+            return 1;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        Console.WriteLine(Sisyphos.Core.Reporting.MorningReport.Compose(paths, now - window, now));
+        return 0;
+    }
+
     /// <summary>
     /// Whether the pair for this project comes back by itself at logon, after a reboot or a power cut.
     /// </summary>
@@ -2025,6 +2041,8 @@ internal static class Program
                      [--local | --push | --pr] [--public]      where accepted work goes (default: a PR on
                                                                a private GitHub repository, when gh is ready)
               publish [--local | --push | --pr] [--public]      shows or changes where accepted work goes
+              report [--since 12h]                              the morning: commits, verdicts and their depth,
+                                                                what was asked without you, the clock, the stop
               autostart [--on | --off]                          brings the pair back by itself at logon
                                                                 (start --autostart does it too; needs elevation)
               open   --chair supervisor|worker [--root <dir>]   opens the chair's window

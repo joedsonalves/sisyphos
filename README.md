@@ -342,6 +342,19 @@ the supervisor's `sisyphos verdict` delivers the next mission.
 The window shows the same state, read from the same host — there is deliberately no second source
 of truth.
 
+In the morning:
+
+```powershell
+& $S report                   # the last 12 hours; --since 3d for longer
+```
+
+What left the machine (commits, and pull requests merged), how many cycles were accepted or
+returned, how deep the supervisor went on each (T0 reading … T3 audit — the cost, until there is a
+real meter), what was asked in `SISYPHOS.md` without you and what the pair did meanwhile, how many
+wake calls went out and whether any was late or lost — and, first, whether the pair is stopped or
+parked. All of it read from disk; nothing is asked of a chair. It warns when the ladder looks like a
+stamp (ten cycles, no audit) or the supervisor like a second worker (audit on more than a tenth).
+
 `say --to <chair> --text "..."` types into a chair's window yourself.
 `model --chair <c> --to <m>` asks a chair to switch model mid-flight (it is typed as `/model` into
 that window, because a Claude Code session has no other way to change).
