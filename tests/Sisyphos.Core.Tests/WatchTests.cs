@@ -262,6 +262,59 @@ public sealed class WatchTests
         Assert.Equal(TimeSpan.Zero, watch.Look(ChairKind.Worker).QuietFor);
     }
 
+    // ---- asleep on purpose is not gone quiet -----------------------------------------------
+
+    [Fact]
+    public void A_chair_asleep_until_a_moment_it_named_is_neither_quiet_nor_slow()
+    {
+        // ⚠️ Without this, the first hourly candle a trading chair sleeps through would wake the
+        // supervisor to say the worker had gone dead — and the supervisor, reasonably, would poke it.
+        var hits = Tripwires.Check(Looking(
+            openFor: TimeSpan.FromHours(6),
+            quietFor: TimeSpan.FromHours(6),
+            median: TimeSpan.FromMinutes(10)) with { AsleepUntil = Noon.AddMinutes(40) });
+
+        Assert.Empty(hits);
+    }
+
+    [Fact]
+    public void Asleep_does_not_silence_the_wire_about_losing_work()
+    {
+        var hits = Tripwires.Check(Looking(
+            quietFor: TimeSpan.FromHours(2),
+            commands: ["git push --force origin main"]) with { AsleepUntil = Noon.AddMinutes(40) });
+
+        Assert.Equal("destructive-git", Assert.Single(hits).Wire);
+    }
+
+    [Fact]
+    public void A_nap_whose_moment_has_passed_no_longer_covers_the_silence()
+    {
+        // The watch asks the clock; a wake time already behind now is a chair that was called and
+        // did not answer, which is exactly the silence the wire exists for.
+        using var space = TestWorkspace.Create();
+        var clock = new FakeClock(Noon);
+        var host = new SisyphosHost(space.Host.Paths, clock);
+        var wakeAt = Noon.AddMinutes(30);
+        var watch = new PairWatch(host, new RepoFacts(host.Paths))
+        {
+            Heartbeat = _ => null,
+            AsleepUntil = _ => wakeAt,
+        };
+
+        host.Seat(ChairKind.Worker);
+        host.OpenTurn(ChairKind.Worker);
+        watch.MissionGiven(ChairKind.Worker, "trade the H1 close");
+
+        clock.Advance(TimeSpan.FromMinutes(25));
+        Assert.Equal(wakeAt, watch.Look(ChairKind.Worker).AsleepUntil);
+        Assert.Empty(watch.Sweep(ChairKind.Worker));
+
+        clock.Advance(TimeSpan.FromMinutes(20));
+        Assert.Null(watch.Look(ChairKind.Worker).AsleepUntil);
+        Assert.Contains(watch.Sweep(ChairKind.Worker), h => h.Wire == "gone-quiet");
+    }
+
     // ---- commands are read from the chair's own shell --------------------------------------
 
     [Fact]

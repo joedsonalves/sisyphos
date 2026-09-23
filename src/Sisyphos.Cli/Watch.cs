@@ -95,6 +95,14 @@ internal static class Watch
                 screen.AppendLine();
             }
 
+            // A held mission is the loop waiting on purpose, and it gets its own line: without it the
+            // screen shows an idle worker with no turn, which reads exactly like a loop that stopped.
+            if (Text(root, "heldMission") is { Length: > 0 } heldAt)
+            {
+                screen.AppendLine($"⏰  the supervisor's next mission is held until {heldAt}");
+                screen.AppendLine();
+            }
+
             if (root.TryGetProperty("rotating", out var rotating) && rotating.ValueKind is JsonValueKind.String)
             {
                 screen.AppendLine($"↻  the {rotating.GetString()} chair is handing off");
@@ -111,6 +119,16 @@ internal static class Watch
                     turn.Length == 0
                         ? $"{string.Empty,-11} idle — no turn open"
                         : $"{string.Empty,-11} ▶ {turn} · working {working}");
+
+                if (Text(chair, "asleepUntil") is { Length: > 0 } asleep)
+                {
+                    screen.AppendLine($"{string.Empty,-11} ☾ asleep until {asleep}");
+                }
+
+                if (Text(chair, "rhythm") is { Length: > 0 } rhythm)
+                {
+                    screen.AppendLine($"{string.Empty,-11} ⟳ {rhythm}");
+                }
                 screen.AppendLine($"{string.Empty,-11} {Text(chair, "window")}");
                 screen.AppendLine();
             }

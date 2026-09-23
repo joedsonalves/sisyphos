@@ -12,6 +12,7 @@ using Sisyphos.Core.Interviewing;
 using Sisyphos.Core.Mail;
 using Sisyphos.Core.Pair;
 using Sisyphos.Core.Quota;
+using Sisyphos.Core.Timing;
 using Sisyphos.Core.Triage;
 using Sisyphos.Core.Watch;
 using Sisyphos.Core.Workspace;
@@ -73,6 +74,7 @@ public sealed class BridgeServer : IAsyncDisposable
     private readonly ButtonBoard _buttons;
     private readonly ChairRotation? _rotation;
     private readonly CeilingWatch _ceiling;
+    private readonly AlarmClock _alarms;
     private readonly HttpListener _listener = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly SemaphoreSlim _oneAtATime = new(1, 1);
@@ -105,6 +107,7 @@ public sealed class BridgeServer : IAsyncDisposable
         ChairRotation? rotation = null,
         CeilingWatch? ceiling = null,
         string? workerModel = null,
+        AlarmClock? alarms = null,
         int port = 0)
     {
         _host = host;
@@ -120,6 +123,7 @@ public sealed class BridgeServer : IAsyncDisposable
         _buttons = buttons ?? new ButtonBoard(host.Paths);
         _rotation = rotation;
         _ceiling = ceiling ?? new CeilingWatch(host);
+        _alarms = alarms ?? new AlarmClock(host.Paths, host.Clock);
 
         var previous = port == 0 ? Previous(host.Paths) : null;
 
@@ -137,6 +141,9 @@ public sealed class BridgeServer : IAsyncDisposable
     public string Token { get; }
 
     public string Endpoint { get; }
+
+    /// <summary>The pair's alarm clock, which this bridge is the only writer of.</summary>
+    public AlarmClock Alarms => _alarms;
 
     public event Action<string>? Logged;
 
@@ -499,6 +506,39 @@ public sealed class BridgeServer : IAsyncDisposable
                 return;
             }
 
+            case ("/sleep", "POST"):
+            case ("/cadence", "POST"):
+            {
+                var (status, reply) = await SleepAsync(context, rhythm: path == "/cadence");
+                await WriteAsync(context, status, reply);
+                return;
+            }
+
+            case ("/alarms", "GET"):
+            {
+                var now = _host.Clock.GetUtcNow();
+                await WriteAsync(context, 200, new
+                {
+                    now = WakeCall.Clock(now),
+                    alarms = _alarms.All().Select(a => new
+                    {
+                        a.Id,
+                        chair = a.Chair.ToString(),
+                        kind = a.Kind.ToString(),
+                        at = WakeCall.Clock(a.At),
+                        @in = Durations.Describe(a.At - now),
+                        rule = a.Rule.Describe(),
+                        why = a.Why,
+                        setBy = a.SetBy,
+                        a.Attempts,
+                        a.Retrying,
+                    }),
+                    recent = _alarms.Recent(15),
+                });
+
+                return;
+            }
+
             case ("/brief", "GET"):
                 await WriteAsync(context, 200, Brief(Chair(request)));
                 return;
@@ -591,6 +631,14 @@ public sealed class BridgeServer : IAsyncDisposable
                 // consecutive turns is two events, not one.
                 _watch.MissionGiven(to, body.Text);
 
+                // A mission is a chair being woken by hand, so its nap is over; and a mission sent to
+                // the worker replaces whatever the supervisor was holding for it. Left in place, the
+                // held one would arrive on the hour into the middle of this one.
+                var wokeFromNap = _alarms.Cancel(to, AlarmKind.Nap, "a mission arrived, so the chair is awake");
+                var superseded = to is ChairKind.Worker
+                    ? _alarms.Cancel(ChairKind.Worker, AlarmKind.HeldMission, "a mission was sent by hand, which replaces the one being held")
+                    : null;
+
                 // ⚠️ The worker is put on its model HERE, before the mission is typed, for the same
                 // reason the supervisor is put on its rung's model before the dossier: whichever
                 // session reads the assignment is the one being paid for, and switching afterwards
@@ -617,6 +665,8 @@ public sealed class BridgeServer : IAsyncDisposable
                     turn = turn.Id,
                     cycle = turn.CycleNumber,
                     delivered,
+                    wokeFromNap = wokeFromNap?.Id,
+                    superseded = superseded?.Id,
                 });
 
                 return;
@@ -688,6 +738,32 @@ public sealed class BridgeServer : IAsyncDisposable
                     return;
                 }
 
+                // The hold is read BEFORE the verdict is recorded, so a hold that cannot be
+                // understood refuses the whole verdict rather than recording it and then delivering
+                // the next mission at once — which is exactly what the supervisor asked not to happen.
+                WakeRule? hold = null;
+                if (body.Holds)
+                {
+                    if (string.IsNullOrWhiteSpace(body.Next))
+                    {
+                        await WriteAsync(context, 400, Refusal.Because(
+                            "A hold keeps the next mission until a moment, and there is no next mission to keep. " +
+                            "Say --next, or drop --candle/--in/--until."));
+                        return;
+                    }
+
+                    try
+                    {
+                        hold = WakeRules.Build(body.Candle, body.In, body.Until, null, body.Settle, body.Offset, _host.Clock.GetUtcNow());
+                        _ = hold.First(_host.Clock.GetUtcNow());
+                    }
+                    catch (Exception e) when (e is FormatException or ArgumentException)
+                    {
+                        await WriteAsync(context, 400, Refusal.Because(e.Message));
+                        return;
+                    }
+                }
+
                 Verdict verdict;
                 try
                 {
@@ -711,7 +787,25 @@ public sealed class BridgeServer : IAsyncDisposable
                 var recorded = _journal.Record(_engine.DossierFor(body.TurnId)!, verdict);
 
                 var text = PairEngine.RenderForTheWorker(verdict);
-                var delivered = _courier?.Send(ChairKind.Supervisor, ChairKind.Worker, text).Delivered ?? false;
+
+                // ⚠️ Held means the WHOLE letter waits, not only the mission in it. A verdict delivered
+                // now with "the next mission comes at 16:00" in it costs the worker a turn to read, and a
+                // worker that has just been told what it will do next starts doing it.
+                Alarm? held = null;
+                var delivered = false;
+                if (hold is not null)
+                {
+                    held = _alarms.Hold(
+                        text,
+                        hold,
+                        $"the next mission after {body.TurnId}, held by the supervisor {hold.Describe()}",
+                        body.TurnId,
+                        _host.Supervisor.Current?.Id ?? "the supervisor");
+                }
+                else
+                {
+                    delivered = _courier?.Send(ChairKind.Supervisor, ChairKind.Worker, text).Delivered ?? false;
+                }
 
                 // ⚠️ Giving the verdict IS the supervisor's turn ending, and it closes through the
                 // host rather than through the engine — deliberately. Closing it through the engine
@@ -737,7 +831,7 @@ public sealed class BridgeServer : IAsyncDisposable
                 // to step 1. Without this the loop stops after every cycle waiting for somebody to
                 // start the next one, which is the thing the operator went to bed to avoid.
                 var opened = string.Empty;
-                if (verdict.NextMission.Length > 0 && _quota.Current() is null)
+                if (held is null && verdict.NextMission.Length > 0 && _quota.Current() is null)
                 {
                     try
                     {
@@ -760,6 +854,14 @@ public sealed class BridgeServer : IAsyncDisposable
                     delivered,
                     text,
                     nextTurn = opened,
+                    held = held is null ? null : new
+                    {
+                        id = held.Id,
+                        at = WakeCall.Clock(held.At),
+                        @in = Durations.Describe(held.At - _host.Clock.GetUtcNow()),
+                        says = "The verdict and the next mission are held, and the worker has not been told. " +
+                               "At that moment the tool opens its next turn and delivers both, as one letter.",
+                    },
                     cycle = _host.CurrentCycle,
                     journal = new { outcome = recorded.Outcome.ToString(), commit = recorded.Commit, said = recorded.Said, unpushed = recorded.Unpushed },
                 });
@@ -839,6 +941,7 @@ public sealed class BridgeServer : IAsyncDisposable
             parkedKind = park?.Kind.ToString(),
             rotating = _host.RotationInFlight?.Chair.ToString(),
             unpushed = _journal.Unpushed(),
+            heldMission = _alarms.Held() is { } kept ? WakeCall.Clock(kept.At) : null,
             chairs = ((ChairKind[])[ChairKind.Supervisor, ChairKind.Worker]).Select(kind =>
             {
                 var seat = _host.ChairFor(kind);
@@ -855,6 +958,8 @@ public sealed class BridgeServer : IAsyncDisposable
                     window = seat.Window?.Title,
                     turn = open?.Id,
                     workingFor = open is null ? null : (DateTimeOffset.UtcNow - open.OpenedAt).ToString(@"hh\:mm\:ss"),
+                    asleepUntil = _alarms.NapOf(kind) is { } nap ? WakeCall.Clock(nap.At) : null,
+                    rhythm = _alarms.CadenceOf(kind) is { } beat ? $"{beat.Rule.Describe()}; next {WakeCall.Clock(beat.At)}" : null,
                 };
             }),
             lastTurn = last is null ? null : new
@@ -883,7 +988,204 @@ public sealed class BridgeServer : IAsyncDisposable
             parked = park is not null,
             parkedUntil = park?.Until.ToLocalTime().ToString("f"),
             parkedBecause = park is null ? null : _quota.Explain(park),
+            now = WakeCall.Clock(_host.Clock.GetUtcNow()),
+            asleepUntil = _alarms.NapOf(chair) is { } nap ? WakeCall.Clock(nap.At) : null,
+            rhythm = _alarms.CadenceOf(chair) is { } beat ? $"{beat.Rule.Describe()}; next {WakeCall.Clock(beat.At)}" : null,
+            heldMission = chair is ChairKind.Worker && _alarms.Held() is { } kept ? WakeCall.Clock(kept.At) : null,
         };
+    }
+
+    /// <summary>A chair asking to be woken, once or on a rhythm.</summary>
+    private async Task<(int Status, object Reply)> SleepAsync(HttpListenerContext context, bool rhythm)
+    {
+        var body = await ReadAsync<WakeRequest>(context);
+        var chair = Enum.TryParse<ChairKind>(body?.Chair, true, out var who) ? who : ChairKind.Worker;
+        var now = _host.Clock.GetUtcNow();
+
+        if (rhythm && body is { Stop: true })
+        {
+            var stopped = _alarms.Cancel(chair, AlarmKind.Cadence, "the chair stopped its rhythm");
+            return (200, new
+            {
+                stopped = stopped is not null,
+                said = stopped is null
+                    ? $"The {chair} chair had no rhythm to stop."
+                    : $"Stopped: {stopped.Rule.Describe()}. Nothing calls the {chair} chair now except a nap it sets.",
+            });
+        }
+
+        if (body is null || string.IsNullOrWhiteSpace(body.Why))
+        {
+            return (400, Refusal.Because(
+                "Say `why`: what you will do when you are woken. It is the first thing the call reminds you of, " +
+                "and a session woken an hour later does not remember."));
+        }
+
+        if (!rhythm && !string.IsNullOrWhiteSpace(body.Every))
+        {
+            return (400, Refusal.Because("A nap is once. A rhythm is `sisyphos cadence --every 30m` or `--candle H1`."));
+        }
+
+        Alarm alarm;
+        try
+        {
+            var rule = WakeRules.Build(body.Candle, body.In, body.Until, rhythm ? body.Every : null, body.Settle, body.Offset, now);
+            var setBy = body.Session ?? _host.ChairFor(chair).Current?.Id ?? chair.ToString().ToLowerInvariant();
+
+            alarm = rhythm
+                ? _alarms.Cadence(chair, rule, body.Why, setBy)
+                : _alarms.Nap(chair, rule, body.Why, setBy, _host.ChairFor(chair).OpenTurn?.Id);
+        }
+        catch (Exception e) when (e is FormatException or ArgumentException)
+        {
+            return (400, Refusal.Because(e.Message));
+        }
+
+        var perDay = CallsPerDay(alarm);
+        var open = _host.ChairFor(chair).OpenTurn;
+
+        return (200, new
+        {
+            id = alarm.Id,
+            chair = chair.ToString(),
+            kind = alarm.Kind.ToString(),
+            wakeAt = WakeCall.Clock(alarm.At),
+            wakeAtUtc = alarm.At.UtcDateTime.ToString("O"),
+            @in = Durations.Describe(alarm.At - now),
+            rule = alarm.Rule.Describe(),
+            says =
+                (rhythm
+                    ? $"Rhythm set: {alarm.Rule.Describe()}. First call at {WakeCall.Clock(alarm.At)}, and on every one " +
+                      "after it until `sisyphos cadence --stop`. "
+                    : $"Asleep until {WakeCall.Clock(alarm.At)}, {Durations.Describe(alarm.At - now)} from now. ") +
+                "Stop now — end your reply. The tool types the call into this window; nothing costs a token until it does." +
+                (open is not null && !rhythm
+                    ? $" Turn {open.Id} stays open and yours while you sleep, and the watch will not call you quiet."
+                    : string.Empty) +
+                (perDay > 96
+                    ? $" ⚠️ That is about {perDay.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} calls a day, and every call is a turn somebody pays for. A candle " +
+                      "this short is for a bot you build and test; a chair supervising it wants a slower rhythm."
+                    : string.Empty),
+        });
+    }
+
+    private static double CallsPerDay(Alarm alarm)
+    {
+        var period = alarm.Every ?? (alarm.Frame is { } frame ? Timeframe.Parse(frame).Length : null);
+        return alarm.Kind is AlarmKind.Cadence && period is { TotalSeconds: > 0 } p ? TimeSpan.FromDays(1) / p : 0;
+    }
+
+    /// <summary>
+    /// Calls every chair whose alarm has come due. Run by the serve loop every second.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ <b>Nothing is called while the pair is parked.</b> A chair woken into an allowance wall
+    /// answers with the wall, and the call is lost for the price of a refusal. Due alarms stay due
+    /// and go out, merged and marked late, when the window reopens.
+    ///
+    /// ⚠️ It takes the same one-at-a-time lock as a request, briefly, so a wake never interleaves
+    /// with a mission being opened by hand. When a gate is running under that lock this tick is
+    /// skipped rather than waited out: the alarm is still due a second later.
+    /// </remarks>
+    public IReadOnlyList<string> WakeDue()
+    {
+        if (_quota.Current() is not null)
+        {
+            return [];
+        }
+
+        if (!_oneAtATime.Wait(TimeSpan.FromMilliseconds(250)))
+        {
+            return [];
+        }
+
+        try
+        {
+            var said = new List<string>();
+
+            foreach (var wake in _alarms.TakeDue())
+            {
+                try
+                {
+                    said.Add(Call(wake));
+                }
+                catch (Exception e) when (e is IOException or InvalidOperationException)
+                {
+                    foreach (var alarm in wake.Alarms)
+                    {
+                        _alarms.TryAgain(alarm, e.Message);
+                    }
+
+                    said.Add($"{wake.Chair}: {e.Message} — the call will be tried again");
+                }
+            }
+
+            return said;
+        }
+        finally
+        {
+            _oneAtATime.Release();
+        }
+    }
+
+    private string Call(Wake wake)
+    {
+        // ⚠️ No window means nowhere to type: put the call back for later, never drop it. But a
+        // letter that WAS typed and simply not confirmed yet is not retried — pasting it again is two
+        // copies of a mission.
+        if (_courier is null || _host.ChairFor(wake.Chair).Window is null)
+        {
+            var kept = wake.Alarms.Select(a => _alarms.TryAgain(a, "no window on screen to type the call into")).ToList();
+            return $"{wake.Chair}: no window on screen; " +
+                   (kept.Any(k => k is not null) ? "the call will be tried again" : "the call is LOST — see clock.log");
+        }
+
+        if (wake.Held is { } held)
+        {
+            var opened = OpenHeldTurn(held);
+            var letter = (held.Letter ?? string.Empty) + Environment.NewLine + Environment.NewLine + WakeCall.HeldNote(held, wake.Now);
+            var landed = _courier.Send(ChairKind.Supervisor, ChairKind.Worker, letter).Delivered;
+            _watch.Touch(ChairKind.Worker);
+
+            return $"worker: the held mission {held.Id} " + (landed ? "delivered" : "typed, not yet confirmed") +
+                   (opened is null ? "; a turn was already open, so none was opened" : $"; turn {opened} opened");
+        }
+
+        var call = WakeCall.Render(wake, _alarms.CadenceOf(wake.Chair)?.At);
+        var delivered = _courier.Send(wake.Chair, wake.Chair, call, LetterKind.FromTool).Delivered;
+        _watch.Touch(wake.Chair);
+
+        return $"{wake.Chair}: woken for {string.Join(", ", wake.Alarms.Select(a => a.Id))}" +
+               (delivered ? string.Empty : " — typed, not yet confirmed");
+    }
+
+    /// <summary>Opens the worker's next turn for a held mission, the way a verdict would have.</summary>
+    private string? OpenHeldTurn(Alarm held)
+    {
+        _ = _host.Resume(ChairKind.Worker) ?? _host.Seat(ChairKind.Worker);
+
+        try
+        {
+            var turn = _host.OpenTurn(ChairKind.Worker, _facts.Head());
+            _watch.MissionGiven(ChairKind.Worker, held.Letter ?? string.Empty);
+
+            if (_models is not null && _workerModel is { Length: > 0 } wanted)
+            {
+                var put = _models.Ensure(ChairKind.Worker, wanted);
+                if (put.Asked)
+                {
+                    Logged?.Invoke(put.Said);
+                }
+            }
+
+            return turn.Id;
+        }
+        catch (InvalidOperationException)
+        {
+            // The worker already has a turn open — the operator sent one by hand. The held letter
+            // still goes: it is the supervisor's judgement of the last turn, and nobody else has it.
+            return null;
+        }
     }
 
     private object QuotaNow()

@@ -12,6 +12,7 @@ using Sisyphos.Core.Localization;
 using Sisyphos.Core.Pair;
 using Sisyphos.Core.Quota;
 using Sisyphos.Core.Reflexive;
+using Sisyphos.Core.Timing;
 using Sisyphos.Core.Workspace;
 using Sisyphos.Windows;
 
@@ -45,6 +46,7 @@ public partial class MainWindow : Window
     private readonly QuotaWatch _quota;
     private readonly RepoJournal _journal;
     private readonly SelfBuild _self;
+    private readonly AlarmClock _alarms;
     private readonly Promotion _promotion;
     private readonly DispatcherTimer _refresh;
     private Localizer _text;
@@ -64,6 +66,7 @@ public partial class MainWindow : Window
         _quota = new QuotaWatch(paths);
         _journal = new RepoJournal(paths);
         _self = new SelfBuild(paths);
+        _alarms = new AlarmClock(paths);
         _promotion = new Promotion(paths);
         _text = Localizer.For();
 
@@ -116,12 +119,18 @@ public partial class MainWindow : Window
             var seat = _host.ChairFor(kind);
             var open = seat.OpenTurn;
 
+            // ⚠️ Asleep is said in words, beside the turn. An idle chair with no turn and a chair asleep
+            // until the H1 close look the same on a screen that only shows turns, and the operator
+            // glancing at it at 3am would reasonably conclude the loop had stopped.
+            var asleep = _alarms.NapOf(kind) is { } nap ? "  ·  " + _text.Format("chair.asleep", WakeCall.Clock(nap.At)) : string.Empty;
+            var rhythm = _alarms.CadenceOf(kind) is { } beat ? "  ·  " + _text.Format("chair.rhythm", beat.Rule.Describe()) : string.Empty;
+
             chairs.Add(new ChairRow(
                 $"{_text[kind is ChairKind.Supervisor ? "chair.supervisor" : "chair.worker"]}  ·  " +
                 $"{seat.Current?.Id ?? _text["chair.empty"]}",
-                open is null
+                (open is null
                     ? _text["chair.idle"]
-                    : _text.Format("chair.working", (DateTimeOffset.UtcNow - open.OpenedAt).ToString(@"hh\:mm\:ss")),
+                    : _text.Format("chair.working", (DateTimeOffset.UtcNow - open.OpenedAt).ToString(@"hh\:mm\:ss"))) + asleep + rhythm,
                 $"{_text["chair.model"]}: {seat.Model ?? "—"}",
                 seat.Window?.Title ?? string.Empty));
         }
@@ -137,6 +146,14 @@ public partial class MainWindow : Window
             this.FindControl<Border>("ParkedBand")!.IsVisible = true;
             this.FindControl<TextBlock>("ParkedTitle")!.Text = _text.Format("quota.parked", parked.Until.ToLocalTime().ToString("f"));
             this.FindControl<TextBlock>("ParkedExplain")!.Text = _text["quota.nothingFailed"];
+        }
+        else if (_alarms.Held() is { } held)
+        {
+            // The same band, because it is the same situation seen from the operator's chair: the
+            // loop is waiting on purpose, and nothing is wrong.
+            this.FindControl<Border>("ParkedBand")!.IsVisible = true;
+            this.FindControl<TextBlock>("ParkedTitle")!.Text = _text.Format("clock.held", WakeCall.Clock(held.At));
+            this.FindControl<TextBlock>("ParkedExplain")!.Text = string.Empty;
         }
         else
         {

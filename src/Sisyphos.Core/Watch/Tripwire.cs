@@ -13,6 +13,10 @@ namespace Sisyphos.Core.Watch;
 /// <param name="GateBrokenFor">How long the gate has been failing, or null if it is not.</param>
 /// <param name="MedianTurn">How long a turn usually takes here, from closed turns.</param>
 /// <param name="MissionMentioned">Paths the mission named, when it named any.</param>
+/// <param name="AsleepUntil">
+/// When the chair asked the tool to wake it, if it is asleep on purpose. A declared sleep is not a
+/// silence and not a turn that is running long: it is a chair waiting for a moment it named.
+/// </param>
 public sealed record WatchState(
     ChairKind Chair,
     Turn? Turn,
@@ -22,7 +26,8 @@ public sealed record WatchState(
     IReadOnlyList<string> Commands,
     TimeSpan? GateBrokenFor,
     TimeSpan? MedianTurn,
-    IReadOnlyList<string> MissionMentioned);
+    IReadOnlyList<string> MissionMentioned,
+    DateTimeOffset? AsleepUntil = null);
 
 /// <param name="Wire">Which wire.</param>
 /// <param name="Says">What was seen, in words the supervisor reads.</param>
@@ -96,8 +101,14 @@ public static class Tripwires
             }
         }
 
+        // ⚠️ A chair asleep until a moment it named is neither quiet nor slow. Without this, the
+        // first hourly candle a trading chair sleeps through would wake the supervisor to say the
+        // worker had gone dead — and the supervisor, reasonably, would go and poke it awake. The
+        // two wires about losing work, drift and destructive git, still speak while it sleeps.
+        var asleep = state.AsleepUntil is not null;
+
         // 3. Nothing at all for a long time. Stuck, or in a dead end and not saying so.
-        if (state.QuietFor >= Silence)
+        if (!asleep && state.QuietFor >= Silence)
         {
             hits.Add(new TripwireHit(
                 "gone-quiet",
@@ -115,7 +126,7 @@ public static class Tripwires
         }
 
         // 5. Far longer than a turn usually takes here.
-        if (state.MedianTurn is { } median && median > TimeSpan.Zero && state.OpenFor > median * TooLongMultiple)
+        if (!asleep && state.MedianTurn is { } median && median > TimeSpan.Zero && state.OpenFor > median * TooLongMultiple)
         {
             hits.Add(new TripwireHit(
                 "much-longer-than-usual",

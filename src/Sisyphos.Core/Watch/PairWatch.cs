@@ -48,6 +48,13 @@ public sealed class PairWatch(SisyphosHost host, RepoFacts repo)
     /// </remarks>
     public Func<ChairKind, DateTimeOffset?>? Heartbeat { get; init; }
 
+    /// <summary>When the tool has promised to wake a chair, if it is asleep on purpose.</summary>
+    /// <remarks>
+    /// Read from the alarm clock, which only a chair's own request fills. It silences the two wires
+    /// that would otherwise read a declared sleep as a chair gone dead, and nothing else.
+    /// </remarks>
+    public Func<ChairKind, DateTimeOffset?>? AsleepUntil { get; init; }
+
     /// <summary>Paths the current mission named, per chair. Empty means the mission named none.</summary>
     private readonly Dictionary<ChairKind, IReadOnlyList<string>> _mission = [];
 
@@ -168,6 +175,7 @@ public sealed class PairWatch(SisyphosHost host, RepoFacts repo)
         var seat = host.ChairFor(chair);
         var now = _clock.GetUtcNow();
         var beat = Beat(chair);
+        var asleep = Asleep(chair, now);
 
         lock (_gate)
         {
@@ -188,7 +196,8 @@ public sealed class PairWatch(SisyphosHost host, RepoFacts repo)
                 _commands.TryGetValue(chair.ToString(), out var ran) ? [.. ran] : [],
                 _gateBrokenSince is { } broken ? now - broken : null,
                 Tripwires.MedianOf(host.ClosedTurns),
-                _mission.TryGetValue(chair, out var mentioned) ? mentioned : []);
+                _mission.TryGetValue(chair, out var mentioned) ? mentioned : [],
+                asleep);
         }
     }
 
@@ -235,6 +244,18 @@ public sealed class PairWatch(SisyphosHost host, RepoFacts repo)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // A beat that cannot be read is no beat, never a reason to lose the sweep.
+            return null;
+        }
+    }
+
+    private DateTimeOffset? Asleep(ChairKind chair, DateTimeOffset now)
+    {
+        try
+        {
+            return AsleepUntil?.Invoke(chair) is { } until && until > now ? until : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
             return null;
         }
     }

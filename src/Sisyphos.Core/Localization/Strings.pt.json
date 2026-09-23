@@ -10,6 +10,9 @@
   "chair.model": "modelo pedido",
   "chair.open": "Abrir esta cadeira",
   "chair.close": "Fechar esta cadeira",
+  "chair.asleep": "dormindo até {0}",
+  "chair.rhythm": "ritmo: {0}",
+  "clock.held": "A próxima missão do supervisor está guardada até {0}. O trabalhador não sabe de nada até lá.",
 
   "cycle.number": "Ciclo {0}",
   "cycle.gate.passed": "o gate passou",

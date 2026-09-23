@@ -281,6 +281,56 @@ of truth.
 `model --chair <c> --to <m>` asks a chair to switch model mid-flight (it is typed as `/model` into
 that window, because a Claude Code session has no other way to change).
 
+## Time: a chair sleeps, and the tool wakes it
+
+A session has no clock, and it cannot wake itself. A chair waiting for an hourly candle either polls
+— a turn every few minutes to learn that it is not time yet — or stops, and then nothing ever starts
+it again. So the tool keeps the time.
+
+```powershell
+& $S clock                          # now, and when M1 … MN1 close next. No bridge needed.
+& $S clock --candle H4 --offset +3  # a broker that cuts its candles at UTC+3
+```
+
+A chair puts itself to sleep, and stops:
+
+```powershell
+sisyphos sleep --candle H1 --why "read the closed candle and act on it"
+sisyphos sleep --in 15m    --why "look at the CI run"
+sisyphos sleep --until 09:30 --why "the market opens"      # your time; 09:30Z is UTC
+```
+
+At that moment the tool types a call into its window, starting with the time it measured — UTC and
+yours — and the chair's own note from before it slept. Asleep costs nothing.
+
+| Flag | What it means |
+|---|---|
+| `--candle` | `M1 M5 M15 M30 H1 H4 D1 W1 MN1`, or the exchange way, `1m 15m 1h 4h 1d 1w 1M` — capital `M` after the number is a **month** |
+| `--settle 5s` | how long after the close the call lands (default 5 s, so the closed candle can be read). Negative wakes before it |
+| `--offset +3` | where the exchange cuts its candles. Crypto exchanges cut in UTC and need none |
+
+`cadence --candle H1 --why "..."` keeps calling a chair on every close until `cadence --stop`, so a
+chair that forgets to sleep again costs one period, never the night. A longer `sleep` suspends the
+rhythm until it ends.
+
+The supervisor can hold the next mission until a moment:
+
+```powershell
+sisyphos verdict --turn t0012-worker --accept --why "..." --next "evaluate the 16:00 candle" --candle H1
+```
+
+The cycle is committed now; the worker is told nothing until the close, and then its turn opens with
+the verdict and the mission in one letter.
+
+> ⚠️ Nothing is called while the pair is parked on the allowance. Due calls go out when the window
+> reopens, marked late, with how many closes passed unseen.
+>
+> ⚠️ A fast candle is allowed, and what it costs is said: an `M1` rhythm is 1,440 calls a day, each one
+> a turn somebody pays for. Fast candles are for a bot the pair builds and tests; the chair supervising
+> it wants a slower rhythm.
+
+`alarms` lists who is asleep until when, and the last lines of `.sisyphos/clock.log`.
+
 ## Recovering
 
 ```powershell

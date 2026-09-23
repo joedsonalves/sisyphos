@@ -10,6 +10,9 @@
   "chair.model": "model asked",
   "chair.open": "Open this chair",
   "chair.close": "Close this chair",
+  "chair.asleep": "asleep until {0}",
+  "chair.rhythm": "rhythm: {0}",
+  "clock.held": "The supervisor's next mission is held until {0}. The worker knows nothing until then.",
 
   "cycle.number": "Cycle {0}",
   "cycle.gate.passed": "the gate passed",

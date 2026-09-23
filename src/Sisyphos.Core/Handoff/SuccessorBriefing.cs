@@ -104,10 +104,40 @@ public static class SuccessorBriefing
             $"handoff note from {packet.Chair.ToString().ToLowerInvariant()}-{packet.Ordinal - 1}"));
 
         text.AppendLine();
+        text.AppendLine("=== 7. TIME IS THE TOOL'S, NOT YOURS ===");
+        text.AppendLine(Time(packet.Chair));
+
+        text.AppendLine();
         text.AppendLine("Close your turn with `sisyphos turn`, never with prose. Fill in --unsure.");
         text.AppendLine("Asking is allowed; waiting is not.");
 
         return text.ToString();
+    }
+
+    /// <summary>
+    /// How a session keeps time it cannot see.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Said in every briefing because the failure it prevents is silent in both directions. A
+    /// chair that polls for a candle burns a turn every few minutes to learn it is not time yet; a
+    /// chair that simply stops is never started again, because nothing wakes a session but a
+    /// prompt. Both look like a chair waiting sensibly, until the bill or the morning.
+    /// </remarks>
+    public static string Time(ChairKind chair)
+    {
+        var text =
+            "You have no clock. `sisyphos clock` says what time it is and when every candle closes." + Environment.NewLine +
+            "When the next useful thing happens at a time — a candle close, a build finishing, a market" + Environment.NewLine +
+            "opening — do not poll and do not wait at the prompt: run" + Environment.NewLine +
+            "  sisyphos sleep --candle H1 --why \"what I will do then\"      (or --in 15m, or --until 09:30)" + Environment.NewLine +
+            "and stop. The tool types the call into this window at that moment; asleep costs nothing." + Environment.NewLine +
+            "`sisyphos cadence --candle H1 --why \"...\"` calls you on every close, even if you forget to sleep.";
+
+        return chair is ChairKind.Supervisor
+            ? text + Environment.NewLine +
+              "A verdict can hold the next mission until a moment: add --candle H1, --in 15m or --until 09:30 to" + Environment.NewLine +
+              "`sisyphos verdict`, and the worker is told nothing until then — the whole letter waits."
+            : text;
     }
 
     /// <summary>One line for a cycle, for the successor's short history.</summary>

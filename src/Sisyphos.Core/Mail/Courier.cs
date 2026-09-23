@@ -93,6 +93,19 @@ public sealed record Delivery(Letter Letter, bool Delivered, TimeSpan Waited, bo
 public sealed class Courier(SisyphosHost host, ICourierHands hands, TimeProvider? clock = null)
 {
     private readonly Lock _gate = new();
+
+    /// <summary>
+    /// Held for the whole of a delivery: the wait for quiet, the focus, the paste and the proof.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ There is one clipboard and one foreground on the machine, and three things now deliver
+    /// letters at once — the bridge answering a chair, the sweep reporting a wire, and the clock
+    /// waking somebody on the hour. Two pastes interleaved put one chair's letter into the other's
+    /// window, or half of each into both, and every instrument reports two clean deliveries.
+    /// One at a time costs a wake a few seconds; the other way costs a mission typed into the
+    /// wrong chair.
+    /// </remarks>
+    private readonly Lock _typing = new();
     private readonly List<Letter> _sent = [];
     private readonly List<Letter> _queued = [];
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -179,6 +192,14 @@ public sealed class Courier(SisyphosHost host, ICourierHands hands, TimeProvider
     /// letter was written would type the next mission into a window that has already closed.
     /// </remarks>
     public Delivery Deliver(Letter letter)
+    {
+        lock (_typing)
+        {
+            return DeliverAlone(letter);
+        }
+    }
+
+    private Delivery DeliverAlone(Letter letter)
     {
         if (host.ChairFor(letter.To).Window is not { } window)
         {

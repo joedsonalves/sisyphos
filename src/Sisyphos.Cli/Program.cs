@@ -17,6 +17,7 @@ using Sisyphos.Core.Reflexive;
 using Sisyphos.Core.Skills;
 using Sisyphos.Core.Interviewing;
 using Sisyphos.Core.Quota;
+using Sisyphos.Core.Timing;
 using Sisyphos.Core.Watch;
 using Sisyphos.Core.Triage;
 using Sisyphos.Core.Machine;
@@ -86,6 +87,10 @@ internal static class Program
             }),
             "turn" => CloseTurn(paths, args),
             "verdict" => GiveVerdict(paths, args),
+            "sleep" => Talk(paths, "POST", "sleep", WakeBody(args)),
+            "cadence" => Talk(paths, "POST", "cadence", WakeBody(args)),
+            "alarms" => Talk(paths, "GET", "alarms", null),
+            "clock" => Clock(args),
             "quota" => Quota(paths, args),
             "journal" => Talk(paths, args.Contains("--push") ? "POST" : "GET", "journal", null),
             "wires" => Talk(paths, "GET", "wires?chair=" + (Argument(args, "--chair") ?? "worker"), null),
@@ -616,7 +621,15 @@ internal static class Program
         // question it stopped on, the commands it ran, and the last time it wrote anything at all.
         // Built before the watch because the watch's sense of silence comes from it.
         var pulse = new ChairPulse(host, ceiling);
-        var watch = new PairWatch(host, new RepoFacts(paths)) { Heartbeat = pulse.LastWritten };
+
+        // One alarm clock for the whole process: the bridge writes it when a chair asks to sleep,
+        // and the watch reads it so that a declared sleep is never mistaken for a chair gone dead.
+        var alarms = new AlarmClock(paths, host.Clock);
+        var watch = new PairWatch(host, new RepoFacts(paths))
+        {
+            Heartbeat = pulse.LastWritten,
+            AsleepUntil = alarms.NextFor,
+        };
 
         // ⚠️ Not just Resume + Adopt, which is what this was and which is why a power cut ended the
         // night. Adopt finds a window that is still there; after a cut there is none, and the old
@@ -632,7 +645,7 @@ internal static class Program
         var rotation = new ChairRotation(host, ceiling, launcher, courier, engine, new RepoFacts(paths), paths);
         var bridge = new BridgeServer(
             host, engine, new Interview(paths), quota, courier, models, new RepoJournal(paths), watch,
-            new ButtonBoard(paths), rotation, ceiling, config.Models.Worker);
+            new ButtonBoard(paths), rotation, ceiling, config.Models.Worker, alarms);
 
         // ⚠️ This is the link that closes the cycle, and it was missing until the very end: the
         // engine raised DossierReady and nothing listened, so the supervisor was never woken by
@@ -871,7 +884,46 @@ internal static class Program
             TimeSpan.FromSeconds(30),
             TimeSpan.FromSeconds(30));
 
+        // ⚠️ Every second, and on its own timer. The sweep ticks every thirty and a candle does not
+        // wait for it: a chair on M1 woken up to thirty seconds late has lost half its candle. The
+        // tick is cheap when nothing is due — one small file read — and it never overlaps itself: a
+        // call that takes a while to type holds the next tick back rather than running beside it.
+        var ringing = 0;
+        using var clockwork = new Timer(
+            _ =>
+            {
+                if (Interlocked.Exchange(ref ringing, 1) == 1)
+                {
+                    return;
+                }
+
+                try
+                {
+                    foreach (var said in bridge.WakeDue())
+                    {
+                        Console.WriteLine($"[clock] {said}");
+                    }
+                }
+                catch (Exception e) when (e is IOException or InvalidOperationException or ObjectDisposedException)
+                {
+                    Console.Error.WriteLine($"clock: {e.Message}");
+                }
+                finally
+                {
+                    Volatile.Write(ref ringing, 0);
+                }
+            },
+            null,
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(1));
+
+        foreach (var pending in alarms.All())
+        {
+            Console.WriteLine($"[clock] pending {pending.Id} {pending.Kind} for the {pending.Chair} at {WakeCall.Clock(pending.At)}");
+        }
+
         stop.Wait();
+        clockwork.Change(Timeout.Infinite, Timeout.Infinite);
         bridge.DisposeAsync().AsTask().GetAwaiter().GetResult();
         return 0;
     }
@@ -910,13 +962,111 @@ internal static class Program
             return 1;
         }
 
+        // ⚠️ --rung was asked for by every dossier ("--rung <what you actually spent>") and never
+        // sent: the bridge received a verdict with no rung and recorded the floor, so the gap between
+        // the floor and what the supervisor really spent — the number §11 asks for — was always zero.
         return Talk(paths, "POST", "verdict", new
         {
             turnId = Argument(args, "--turn"),
             accept,
             why = Argument(args, "--why"),
             next = Argument(args, "--next"),
+            rung = Argument(args, "--rung"),
+            candle = Argument(args, "--candle"),
+            @in = Argument(args, "--in"),
+            until = Argument(args, "--until"),
+            settle = Argument(args, "--settle"),
+            offset = Argument(args, "--offset"),
         });
+    }
+
+    /// <summary>What `sleep` and `cadence` send: when, why, and who is asking.</summary>
+    private static object WakeBody(string[] args) => new
+    {
+        chair = Argument(args, "--chair") ?? Environment.GetEnvironmentVariable("SISYPHOS_CHAIR") ?? "worker",
+        why = Argument(args, "--why"),
+        candle = Argument(args, "--candle"),
+        @in = Argument(args, "--in"),
+        until = Argument(args, "--until"),
+        every = Argument(args, "--every"),
+        settle = Argument(args, "--settle"),
+        offset = Argument(args, "--offset"),
+        session = Environment.GetEnvironmentVariable("SISYPHOS_SESSION"),
+        stop = args.Contains("--stop"),
+    };
+
+    /// <summary>
+    /// What time it is, and when the candles close — computed here, with no bridge and no cost.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ A session has no clock of its own. It knows the time only if something tells it, and the
+    /// question "how long until the next hourly close" answered from inside a model is arithmetic on
+    /// a time it made up. This is the tool measuring, and it works with nothing running.
+    /// </remarks>
+    private static int Clock(string[] args)
+    {
+        var now = DateTimeOffset.UtcNow;
+        Console.WriteLine($"now       {WakeCall.Clock(now)}");
+
+        TimeSpan offset;
+        try
+        {
+            offset = WakeRules.Offset(Argument(args, "--offset"));
+        }
+        catch (FormatException e)
+        {
+            Console.Error.WriteLine(e.Message);
+            return 1;
+        }
+
+        IEnumerable<Timeframe> frames;
+        if (Argument(args, "--candle") is { } asked)
+        {
+            try
+            {
+                frames = [Timeframe.Parse(asked)];
+            }
+            catch (FormatException e)
+            {
+                Console.Error.WriteLine(e.Message);
+                return 1;
+            }
+        }
+        else
+        {
+            frames = ((string[])["M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1"]).Select(Timeframe.Parse);
+        }
+
+        var settle = TimeSpan.Zero;
+        if (Argument(args, "--settle") is { } settleText && !Durations.TryParse(settleText, out settle))
+        {
+            Console.Error.WriteLine($"'{settleText}' is not a span of time. Write it like 5s or -30s.");
+            return 1;
+        }
+
+        Console.WriteLine(offset == TimeSpan.Zero
+            ? "candles   cut in UTC, the way crypto exchanges cut them"
+            : $"candles   cut at UTC{(offset < TimeSpan.Zero ? "-" : "+")}{offset.Duration():hh\\:mm}");
+        Console.WriteLine();
+
+        foreach (var frame in frames)
+        {
+            var next = frame.NextClose(now, offset);
+            var last = frame.LastClose(now, offset);
+
+            var invariant = System.Globalization.CultureInfo.InvariantCulture;
+            var lands = settle != TimeSpan.Zero
+                ? string.Create(invariant, $"   (a wake lands at {(next + settle).UtcDateTime:HH:mm:ss}Z)")
+                : string.Empty;
+
+            Console.WriteLine(string.Create(
+                invariant,
+                $"{frame.Name,-5} last close {last.UtcDateTime:yyyy-MM-dd HH:mm:ss}Z   next {next.UtcDateTime:yyyy-MM-dd HH:mm:ss}Z   in {Durations.Describe(next - now)}{lands}"));
+        }
+
+        Console.WriteLine();
+        Console.WriteLine("To sleep until one of these: sisyphos sleep --candle H1 --why \"what I will do then\"");
+        return 0;
     }
 
     private static int Quota(SisyphosPaths paths, string[] args)
@@ -1629,7 +1779,15 @@ internal static class Program
               turn   --did <s> --why <s> --files <s>
                      --claims <s> --unsure <s> --next <s>       closes my turn. --unsure is required
               verdict --turn <id> --accept|--return
-                     --why <s> [--next <s>]                     judges a turn, and delivers it
+                     --why <s> [--next <s>] [--rung <r>]        judges a turn, and delivers it
+                     [--candle H1 | --in 15m | --until 09:30]   ...or holds the next mission until then
+              clock  [--candle H1] [--offset +3] [--settle 5s]  what time it is, and when candles close
+              sleep  --candle H1 | --in 15m | --until 09:30
+                     --why "<what I will do when woken>"        the tool wakes me then; asleep costs nothing
+                     [--settle 5s] [--offset +3]
+              cadence --candle H1 | --every 30m --why <s>       wakes me on every close until --stop
+              cadence --stop
+              alarms                                            who is asleep, until when, and the clock's log
               quota  [--phrase "<what you were told>"]          parks the pair, or says if it is parked
               journal [--push]                                  what has not left this machine yet
               wires  [--chair <c>]                              what the tool is seeing right now

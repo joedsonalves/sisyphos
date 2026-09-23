@@ -48,7 +48,50 @@ public sealed record CloseTurnResponse(
 /// than assumed, because the gap between the floor it was given and the rung it spent is the
 /// number that says whether the ladder is working or has become a rubber stamp.
 /// </param>
-public sealed record VerdictRequest(string TurnId, bool Accept, string Why, string? Next, string? Rung = null);
+/// <param name="Candle">Hold the next mission until this candle's next close.</param>
+/// <param name="In">Hold it this long: 15m, 2h.</param>
+/// <param name="Until">Hold it until this moment.</param>
+/// <param name="Settle">For a candle, how long after the close to deliver.</param>
+/// <param name="Offset">For a candle, the exchange's offset from UTC.</param>
+public sealed record VerdictRequest(
+    string TurnId,
+    bool Accept,
+    string Why,
+    string? Next,
+    string? Rung = null,
+    string? Candle = null,
+    string? In = null,
+    string? Until = null,
+    string? Settle = null,
+    string? Offset = null)
+{
+    /// <summary>True when the supervisor asked for the next mission to wait for a moment.</summary>
+    public bool Holds =>
+        !string.IsNullOrWhiteSpace(Candle) || !string.IsNullOrWhiteSpace(In) || !string.IsNullOrWhiteSpace(Until);
+}
+
+/// <summary>A chair asking the tool to wake it: once (sleep) or on a rhythm (cadence).</summary>
+/// <param name="Chair">Who is going to sleep.</param>
+/// <param name="Why">What it will do when woken. Required — it is what the call reminds it of.</param>
+/// <param name="Candle">The next close of this candle: H1, M15, 1h, 4h, D1.</param>
+/// <param name="In">After this long: 90s, 15m, 2h.</param>
+/// <param name="Until">At this moment: ISO 8601, or HH:mm (the operator's time), or HH:mmZ (UTC).</param>
+/// <param name="Every">A fixed rhythm, for a cadence: 30m.</param>
+/// <param name="Settle">For a candle, how long after the close to land. Negative wakes before it.</param>
+/// <param name="Offset">For a candle, where the exchange cuts it: +3, -05:00. Crypto is UTC and needs none.</param>
+/// <param name="Session">Which session asked, for the record.</param>
+/// <param name="Stop">For a cadence: stop the rhythm instead of setting one.</param>
+public sealed record WakeRequest(
+    string? Chair,
+    string? Why,
+    string? Candle = null,
+    string? In = null,
+    string? Until = null,
+    string? Every = null,
+    string? Settle = null,
+    string? Offset = null,
+    string? Session = null,
+    bool Stop = false);
 
 /// <param name="Outcome">Accepted or Returned.</param>
 /// <param name="AgainstTheGate">True when an acceptance overrode a failed machine reading.</param>
