@@ -128,7 +128,8 @@ public partial class MainWindow : Window
             // ⚠️ Asleep is said in words, beside the turn. An idle chair with no turn and a chair asleep
             // until the H1 close look the same on a screen that only shows turns, and the operator
             // glancing at it at 3am would reasonably conclude the loop had stopped.
-            var asleep = _alarms.NapOf(kind) is { } nap ? "  ·  " + _text.Format("chair.asleep", WakeCall.Clock(nap.At)) : string.Empty;
+            // The operator's own clock and language here; WakeCall.Clock is the chairs' format.
+            var asleep = _alarms.NapOf(kind) is { } nap ? "  ·  " + _text.Format("chair.asleep", nap.At.ToLocalTime().ToString("g")) : string.Empty;
             var rhythm = _alarms.CadenceOf(kind) is { } beat ? "  ·  " + _text.Format("chair.rhythm", beat.Rule.Describe()) : string.Empty;
 
             chairs.Add(new ChairRow(
@@ -159,7 +160,7 @@ public partial class MainWindow : Window
         this.FindControl<Button>("StopButton")!.IsEnabled = stopped is null;
         if (stopped is not null)
         {
-            this.FindControl<TextBlock>("StopTitle")!.Text = _text.Format("stop.title", stopped.By, WakeCall.Clock(stopped.At));
+            this.FindControl<TextBlock>("StopTitle")!.Text = _text.Format("stop.title", stopped.By, stopped.At.ToLocalTime().ToString("g"));
             this.FindControl<TextBlock>("StopWhy")!.Text = stopped.Why;
         }
 
@@ -178,7 +179,7 @@ public partial class MainWindow : Window
             // The same band, because it is the same situation seen from the operator's chair: the
             // loop is waiting on purpose, and nothing is wrong.
             this.FindControl<Border>("ParkedBand")!.IsVisible = true;
-            this.FindControl<TextBlock>("ParkedTitle")!.Text = _text.Format("clock.held", WakeCall.Clock(held.At));
+            this.FindControl<TextBlock>("ParkedTitle")!.Text = _text.Format("clock.held", held.At.ToLocalTime().ToString("g"));
             this.FindControl<TextBlock>("ParkedExplain")!.Text = string.Empty;
         }
         else
