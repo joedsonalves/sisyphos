@@ -103,15 +103,19 @@ public sealed class JournalTests
     }
 
     [Fact]
-    public void The_measured_part_is_labelled_and_comes_last()
+    public void The_measured_part_is_in_the_operators_voice_and_comes_last()
     {
+        // ⚠️ It used to say "Measured by SISYPHOS on cycle 1 ... Judged at Reading" — true, and a tool
+        // talking in the middle of the operator's history. The fact stays; the voice is theirs.
         using var space = TestWorkspace.Create();
         var message = CommitMessage.Compose(Cycle(space, "Do the thing"), Accepted());
 
-        Assert.Contains("Measured by SISYPHOS on cycle 1: the gate passed, 1 file(s) changed, +12 -3.", message, StringComparison.Ordinal);
+        Assert.Contains("Checked before committing: the gate passed (build); 1 file(s) changed, +12 -3.", message, StringComparison.Ordinal);
         Assert.True(
-            message.IndexOf("Measured by SISYPHOS", StringComparison.Ordinal) >
+            message.IndexOf("Checked before committing", StringComparison.Ordinal) >
             message.IndexOf("The gate is green", StringComparison.Ordinal));
+        Assert.DoesNotContain("SISYPHOS", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Judged at", message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -205,7 +209,7 @@ public sealed class JournalTests
         var message = Git(root, "log -1 --format=%B");
         Assert.StartsWith("Write the parser", message, StringComparison.Ordinal);
         Assert.Contains("The gate is green.", message, StringComparison.Ordinal);
-        Assert.Contains("Measured by SISYPHOS", message, StringComparison.Ordinal);
+        Assert.Contains("Checked before committing", message, StringComparison.Ordinal);
         Assert.DoesNotContain("Co-Authored-By", message, StringComparison.OrdinalIgnoreCase);
     }
 

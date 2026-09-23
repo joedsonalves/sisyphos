@@ -66,7 +66,7 @@ public partial class MainWindow : Window
         _host = new SisyphosHost(paths, memory: new FileChairMemory(paths));
         _board = new ButtonBoard(paths);
         _quota = new QuotaWatch(paths);
-        _journal = new RepoJournal(paths);
+        _journal = new RepoJournal(paths, github: new GitHubCli());
         _self = new SelfBuild(paths);
         _alarms = new AlarmClock(paths);
         _stop = new StopSign(paths);
@@ -142,6 +142,17 @@ public partial class MainWindow : Window
         }
 
         this.FindControl<ItemsControl>("Chairs")!.ItemsSource = chairs;
+
+        // Where the work goes, beside the project it belongs to: a window that shows a project without
+        // saying whether it is being published is a window the operator reads the wrong way once.
+        var publication = new PublicationStore(_paths).Read();
+        this.FindControl<TextBlock>("Root")!.Text =
+            _paths.RepositoryRoot + "  ·  " + _text[publication.Mode switch
+            {
+                PublishMode.Local => "publish.local",
+                PublishMode.Push => "publish.push",
+                _ => publication.Public ? "publish.prPublic" : "publish.pr",
+            }];
 
         var stopped = _stop.Current();
         this.FindControl<Border>("StopBand")!.IsVisible = stopped is not null;

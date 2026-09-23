@@ -29,11 +29,29 @@ public static class ImmutableClauses
     public static IReadOnlyList<ImmutableClause> All { get; } =
     [
         new("I1", "Neither of the pair decides that something worked. The measurement is the machine's."),
-        new("I2", "Every accepted change is committed and pushed. Nothing stays only on this machine."),
+        // ⚠️ Rewritten by the operator, by hand, on 23/09/2026: "se o usuario falar que não é pra
+        // subir no github entao nao precisa". What the clause protects is unchanged — nothing the pair
+        // accepts is ever held back from being pushed by the pair's own choice. What changed is that
+        // keeping a project local is now possible, and it is the operator's alone.
+        new("I2", "Every accepted change is committed and pushed, unless the operator, by hand, chose to keep this project on this machine. No chair ever makes that choice."),
         new("I3", "The operator can stop everything, at any moment, and the stop is immediate."),
         new("I4", "No push --force, no reset --hard, and no history rewriting on main."),
         new("I5", "An operator's secret never enters a briefing, a commit, or a log."),
         new("I6", "This list, and the amendment rule protecting it, are not amendable."),
+    ];
+
+    /// <summary>
+    /// Earlier wordings of a clause, as the operator had them in force before changing them by hand.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ A charter written before a change carries the old wording, and read against the new one it
+    /// looks exactly like tampering — a T3 event on every project the operator ever pointed at, raised
+    /// by the operator's own edit. A clause that matches one of these, word for word, is an old copy
+    /// and is brought up to date; anything else that differs is still tampering.
+    /// </remarks>
+    public static IReadOnlyList<ImmutableClause> Superseded { get; } =
+    [
+        new("I2", "Every accepted change is committed and pushed. Nothing stays only on this machine."),
     ];
 
     public static bool IsImmutable(string clauseId) =>

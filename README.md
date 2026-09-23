@@ -135,6 +135,52 @@ hand on the screen.
 
 ## Starting a project from nothing
 
+The short way is one command, and it works on a folder that does not exist yet:
+
+```powershell
+& $S start --root "C:\projects\habit tracker" --text "build a habit tracker for my phone"
+```
+
+It creates the folder, makes it a repository on `main`, ignores what must never be committed before
+anything is (SISYPHOS's own state, secrets, what the stack regenerates), makes an empty first commit,
+and — unless you said otherwise — creates a **private** GitHub repository for it. Then it trusts the
+folder, seeds the Charter, opens both chairs and starts the night. The steps below are what it does,
+one by one, for when you want to do them by hand.
+
+### Where the work goes: local, push, or pull request
+
+Every accepted cycle is committed. Where it goes after that is **yours to choose, never the pair's**
+(clause I2):
+
+| Mode | What happens to an accepted cycle |
+|---|---|
+| `--pr` | pushed to its own branch, opened as a pull request with the commit's title and body, and **merged by the tool**. The default when `gh` is signed in |
+| `--push` | pushed straight to the branch in use |
+| `--local` | committed here, and nothing leaves the machine — no remote, no push, no repository |
+
+```powershell
+& $S start --text "..." --local          # or --push, or --pr; add --public for a public repository
+& $S publish                             # what is in force, and why
+& $S publish --pr                        # change it; the journal reads it on every cycle
+```
+
+Your own sentence counts too: *"não suba no GitHub"*, *"keep it local"*, *"só na máquina"* make the
+project local. It only ever reads in that direction — nothing you write makes a project public; only
+`--public` does.
+
+> ⚠️ Pull requests are merged with a **merge commit**, never squash or rebase. The cycle is committed
+> locally first; squash and rebase would put a different commit on GitHub, and bringing the local
+> branch back in line would mean rewriting it — which clause I4 forbids. With a merge commit the local
+> branch only ever fast-forwards.
+>
+> ⚠️ The commit and the pull request are written from the worker's envelope, verbatim, and both chairs
+> are briefed to write it **in the first person, as you, with no trailer**. The measured line at the
+> foot says what the gate checked, in your voice. The rung the supervisor spent is kept in
+> `.sisyphos/verdicts.jsonl` rather than in your history.
+>
+> ⚠️ A chair running `git push`, `git remote add` or `gh repo create` in a project you keep local trips
+> an urgent wire to the supervisor. Publishing is the one thing a revert does not undo.
+
 ### 1. Trust the folder
 
 Claude Code asks a safety question the first time it opens an unfamiliar folder, and a chair that

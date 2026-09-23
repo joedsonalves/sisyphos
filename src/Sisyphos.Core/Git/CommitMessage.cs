@@ -63,9 +63,9 @@ public static class CommitMessage
             text.AppendLine();
         }
 
-        // The measured part, last and plainly labelled. It is the only part of this message nobody
-        // wrote — and the only part that is a fact rather than an account.
-        text.AppendLine(Facts(dossier));
+        // The measured part, last. It is the only part of this message nobody wrote — and the only
+        // part that is a fact rather than an account.
+        text.AppendLine(Facts(dossier, verdict));
 
         return text.ToString().TrimEnd() + Environment.NewLine;
     }
@@ -100,20 +100,30 @@ public static class CommitMessage
         return cut > 20 ? line[..cut] : line[..SubjectLimit];
     }
 
-    private static string Facts(Dossier dossier)
+    /// <summary>The measured part, in the operator's own voice.</summary>
+    /// <remarks>
+    /// ⚠️ It used to read <i>"Measured by SISYPHOS on cycle 12 ... Judged at Reading. Flagged: no-gate"</i>
+    /// — true, and a tool talking in the middle of the operator's history. The operator asked for every
+    /// commit in the first person, as if they had written it themselves. The fact stays; the voice
+    /// changes. The rung and the flags are kept where they are used: <c>.sisyphos/verdicts.jsonl</c>
+    /// and the dossier.
+    /// </remarks>
+    private static string Facts(Dossier dossier, Verdict verdict)
     {
-        var gate = dossier.Gate.MeasuredAnything
-            ? dossier.Gate.Passed ? "the gate passed" : "the gate FAILED"
-            : "no gate step is configured, so nothing was verified by machine";
+        var steps = string.Join(", ", dossier.Gate.Steps.Select(s => s.Step.Name));
+        var failed = string.Join(", ", dossier.Gate.Failures.Select(s => s.Step.Name));
 
-        var flags = dossier.Flags.Count == 0
-            ? string.Empty
-            : Environment.NewLine + "Flagged: " + string.Join(", ", dossier.Flags.Select(f => f.Name)) + ".";
+        var gate = !dossier.Gate.MeasuredAnything
+            ? "there is no machine gate here yet, so nothing was verified by machine"
+            : dossier.Gate.Passed
+                ? $"the gate passed ({steps})"
+                : verdict.AgainstTheGate
+                    ? $"the gate failed ({failed}), and I accepted it anyway for the reason above"
+                    : $"the gate failed ({failed})";
 
         return
-            $"Measured by SISYPHOS on cycle {dossier.Turn.CycleNumber}: {gate}, " +
-            $"{dossier.Repo.Files.Count} file(s) changed, +{dossier.Repo.Added} -{dossier.Repo.Removed}. " +
-            $"Judged at {dossier.RungUsed}." + flags;
+            $"Checked before committing: {gate}; " +
+            $"{dossier.Repo.Files.Count} file(s) changed, +{dossier.Repo.Added} -{dossier.Repo.Removed}.";
     }
 
     /// <summary>Strips what must not survive into git metadata.</summary>

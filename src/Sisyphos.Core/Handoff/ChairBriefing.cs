@@ -59,7 +59,8 @@ public static class ChairBriefing
                 ? string.Empty
                 : $"Turn {open.Id}, opened {open.OpenedAt:u} by {open.SessionId}. It is yours to close.",
             history,
-            $"{reading.Branch} at {reading.HeadCommit}, {reading.Files.Count} file(s) dirty (+{reading.Added} -{reading.Removed})",
+            $"{reading.Branch} at {reading.HeadCommit}, {reading.Files.Count} file(s) dirty (+{reading.Added} -{reading.Removed})" +
+            Environment.NewLine + "Publication: " + new PublicationStore(paths).Read().Describe(),
             open is null ? string.Empty : reading.Render()));
     }
 }

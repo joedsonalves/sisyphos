@@ -1,3 +1,6 @@
+using System.Text;
+using System.Text.Json;
+
 using Sisyphos.Core.Gate;
 using Sisyphos.Core.Git;
 using Sisyphos.Core.Triage;
@@ -205,7 +208,49 @@ public sealed class PairEngine(
             dossier.RungUsed = rungUsed is { } used && used > dossier.Floor ? used : dossier.Floor;
 
             _verdicts[turnId] = verdict;
+            WriteDown(dossier, verdict);
             return verdict;
+        }
+    }
+
+    /// <summary>
+    /// One line per verdict in <c>.sisyphos/verdicts.jsonl</c>: what was judged, how deep, and how.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ The rung a supervisor spent used to exist in two places: in memory, lost on every restart, and
+    /// as "Judged at Reading" at the foot of the commit. The commit now speaks as the operator, so the
+    /// rung needed a home that survives both — and it is what the three questions of §11 are counted
+    /// from: how many cycles per intervention, whether the supervisor's cost stays flat, and how the
+    /// rungs are distributed.
+    ///
+    /// Append-only, and a failure to write it never costs the verdict.
+    /// </remarks>
+    private void WriteDown(Dossier dossier, Verdict verdict)
+    {
+        try
+        {
+            var line = JsonSerializer.Serialize(new
+            {
+                turn = dossier.Turn.Id,
+                cycle = dossier.Turn.CycleNumber,
+                outcome = verdict.Outcome.ToString(),
+                floor = dossier.Floor.ToString(),
+                rung = dossier.RungUsed.ToString(),
+                gate = dossier.Gate.MeasuredAnything ? (dossier.Gate.Passed ? "passed" : "failed") : "nothing measured",
+                againstTheGate = verdict.AgainstTheGate,
+                flags = dossier.Flags.Select(f => f.Name),
+                files = dossier.Repo.Files.Count,
+                added = dossier.Repo.Added,
+                removed = dossier.Repo.Removed,
+                given = verdict.Given,
+            });
+
+            Directory.CreateDirectory(host.Paths.StateRoot);
+            File.AppendAllText(Path.Combine(host.Paths.StateRoot, "verdicts.jsonl"), line + "\n", new UTF8Encoding(false));
+        }
+        catch (IOException)
+        {
+            // The record is for the morning. Losing a line never costs the cycle.
         }
     }
 

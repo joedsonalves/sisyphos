@@ -46,6 +46,11 @@
   "elevation.anyway": "Open anyway",
   "elevation.cancel": "Cancel",
 
+  "publish.local": "local — nothing leaves this machine",
+  "publish.push": "every accepted cycle is pushed to GitHub",
+  "publish.pr": "every accepted cycle becomes a pull request on GitHub (private) and is merged",
+  "publish.prPublic": "every accepted cycle becomes a pull request on GitHub (public) and is merged",
+
   "stop.button": "STOP EVERYTHING",
   "stop.title": "Stopped by {0} at {1}",
   "stop.explain": "Nothing new reaches the chairs. Each was told, once, to close its envelope and do nothing else — and every bot the pair started should exit by itself when it sees the STOP file. Whatever arrives meanwhile is kept, and goes when you resume. Only you can resume.",

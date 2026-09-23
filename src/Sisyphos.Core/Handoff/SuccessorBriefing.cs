@@ -108,6 +108,10 @@ public static class SuccessorBriefing
         text.AppendLine(Time(packet.Chair));
 
         text.AppendLine();
+        text.AppendLine("=== 8. YOUR WORDS BECOME THE OPERATOR'S HISTORY ===");
+        text.AppendLine(Voice(packet.Chair));
+
+        text.AppendLine();
         text.AppendLine("Close your turn with `sisyphos turn`, never with prose. Fill in --unsure.");
         text.AppendLine("Asking is allowed; waiting is not.");
 
@@ -137,6 +141,30 @@ public static class SuccessorBriefing
             ? text + Environment.NewLine +
               "A verdict can hold the next mission until a moment: add --candle H1, --in 15m or --until 09:30 to" + Environment.NewLine +
               "`sisyphos verdict`, and the worker is told nothing until then — the whole letter waits."
+            : text;
+    }
+
+    /// <summary>
+    /// Whose voice the history is in, and therefore whose voice the envelope has to be in.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ The operator asked for every commit in the first person, as if they had written it, and with
+    /// no trailer. The tool writes the commit — and the pull request — from the envelope, verbatim, so
+    /// the only place that request can be met is here, before the chair writes a word of it.
+    /// </remarks>
+    public static string Voice(ChairKind chair)
+    {
+        var text =
+            "The tool commits every accepted cycle from the envelope: --did becomes the subject and --why the" + Environment.NewLine +
+            "body, verbatim, in the operator's git history — and, when this project publishes by pull request," + Environment.NewLine +
+            "the pull request's title and description too. Write them in English, in the first person, as the" + Environment.NewLine +
+            "operator: \"I split the parser because the old one dropped the last field.\" Never \"the worker\"," + Environment.NewLine +
+            "\"the AI\", \"Claude\" or \"SISYPHOS\", and never a trailer — no Co-Authored-By, no Generated with," + Environment.NewLine +
+            "no Signed-off-by. --did is an imperative subject under 72 characters: \"Add the weekly summary screen\".";
+
+        return chair is ChairKind.Supervisor
+            ? text + Environment.NewLine +
+              "Your --why on an accepted verdict lands in the same commit, so it is written the same way."
             : text;
     }
 

@@ -28,13 +28,23 @@ public enum JournalOutcome
 
     /// <summary>Not a git repository.</summary>
     NoRepository,
+
+    /// <summary>Committed, and deliberately not pushed: the operator keeps this project local.</summary>
+    KeptLocal,
+
+    /// <summary>Committed, pushed to its own branch, opened as a pull request and merged.</summary>
+    Merged,
+
+    /// <summary>Committed and pushed to its own branch; the pull request could not be opened or merged.</summary>
+    Proposed,
 }
 
 /// <param name="Outcome">What happened.</param>
 /// <param name="Commit">The short hash, when one was made.</param>
 /// <param name="Said">What to tell the operator and the pair.</param>
 /// <param name="Unpushed">How many commits are waiting to leave this machine.</param>
-public sealed record JournalEntry(JournalOutcome Outcome, string? Commit, string Said, int Unpushed);
+/// <param name="PullRequest">The pull request the cycle became, when it became one.</param>
+public sealed record JournalEntry(JournalOutcome Outcome, string? Commit, string Said, int Unpushed, string? PullRequest = null);
 
 /// <summary>
 /// Turns each accepted cycle into a commit and a push, and refuses what clause I4 forbids.
@@ -51,11 +61,18 @@ public sealed record JournalEntry(JournalOutcome Outcome, string? Commit, string
 /// every morning with states nobody approved, and makes "restore to the last good commit" a search
 /// instead of a step back. The rework is usually one turn away; a confusing history is for ever.
 /// </remarks>
-public sealed class RepoJournal(SisyphosPaths paths, TimeProvider? clock = null)
+/// <remarks>
+/// ⚠️ <b>Where a commit goes is the operator's choice, read on every cycle</b> (<see cref="PublicationStore"/>):
+/// local, pushed, or proposed as a pull request and merged. The commit itself happens in all three —
+/// clause I2 says every accepted change is committed, and only the operator decides it stays here.
+/// </remarks>
+public sealed class RepoJournal(SisyphosPaths paths, TimeProvider? clock = null, IGitHub? github = null)
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly IGitHub _github = github ?? NoGitHub.Instance;
+    private readonly PublicationStore _publication = new(paths, clock);
 
     /// <summary>
     /// The git that clause I4 forbids, matched on the command line before it runs.
@@ -128,7 +145,120 @@ public sealed class RepoJournal(SisyphosPaths paths, TimeProvider? clock = null)
         }
 
         var hash = Git("rev-parse --short HEAD").Trim();
-        return Push(hash);
+
+        return _publication.Read().Mode switch
+        {
+            PublishMode.Local => new JournalEntry(
+                JournalOutcome.KeptLocal,
+                hash,
+                $"Committed {hash}. This project stays on this machine by the operator's choice, so nothing was pushed.",
+                0),
+            PublishMode.PullRequest => Propose(hash, dossier.Turn.CycleNumber, message),
+            _ => Push(hash),
+        };
+    }
+
+    /// <summary>
+    /// Sends a committed cycle out as a pull request and merges it.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ <b>The commit is made here first, on the branch in use, and only then proposed.</b> The next
+    /// turn starts on top of accepted work whether or not GitHub answers — so a pull request that cannot
+    /// be opened or merged costs a PR, never the work.
+    ///
+    /// ⚠️ <b>Merged with a merge commit, and the local branch fast-forwards to it.</b> Squash and rebase
+    /// each put a different commit on GitHub with the same content; bringing the local branch back in
+    /// line would take a reset or a rebase, which is rewriting the history clause I4 protects. A merge
+    /// commit has this one as a parent, so nothing here is ever rewritten.
+    ///
+    /// ⚠️ <b>The branch leaves the machine before anything else is tried</b>, so even a pull request that
+    /// fails leaves the work on GitHub, where clause I2 wants it.
+    /// </remarks>
+    private JournalEntry Propose(string hash, int cycle, string message)
+    {
+        if (!Git("remote get-url origin").Contains("github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            // No GitHub remote to open a pull request on: pushed the ordinary way, and said.
+            var plain = Push(hash);
+            return plain with { Said = plain.Said + " (No GitHub remote to open a pull request on, so it was pushed directly.)" };
+        }
+
+        var ready = _github.Ready(paths.RepositoryRoot);
+        if (!ready.Ready)
+        {
+            var plain = Push(hash);
+            return plain with { Said = plain.Said + $" (No pull request: {ready.Says}. It was pushed directly.)" };
+        }
+
+        var lines = message.ReplaceLineEndings("\n").Split('\n');
+        var subject = lines[0].Trim();
+        var body = string.Join(Environment.NewLine, lines.Skip(1)).Trim();
+
+        var baseBranch = Git("rev-parse --abbrev-ref HEAD").Trim();
+        var branch = $"sisyphos/c{cycle:D4}-{Slug(subject)}";
+
+        var pushed = Run($"push origin HEAD:refs/heads/{branch}");
+        if (!pushed.Ok)
+        {
+            Remember(hash, pushed.Tail(4));
+            return new JournalEntry(
+                JournalOutcome.PushQueued,
+                hash,
+                $"Committed {hash}. It could not be pushed to {branch} and is queued: {pushed.Tail(2)}",
+                Unpushed());
+        }
+
+        var file = Path.Combine(paths.StateRoot, "pull-request-body.md");
+        File.WriteAllText(file, body.Length > 0 ? body : subject, new UTF8Encoding(false));
+
+        var opened = _github.OpenPullRequest(paths.RepositoryRoot, baseBranch, branch, subject, file);
+        var url = GitHubCli.UrlIn(opened.Output);
+
+        if (!opened.Ok || url is null)
+        {
+            return new JournalEntry(
+                JournalOutcome.Proposed,
+                hash,
+                $"Committed {hash} and pushed it to {branch}; the pull request could not be opened: {opened.Tail(2)} " +
+                "The work is on GitHub, on that branch.",
+                Unpushed());
+        }
+
+        var merged = _github.Merge(paths.RepositoryRoot, url);
+        if (!merged.Ok)
+        {
+            return new JournalEntry(
+                JournalOutcome.Proposed,
+                hash,
+                $"Committed {hash} and opened {url}; it could not be merged ({merged.Tail(2)}) and stays open for the operator.",
+                Unpushed(),
+                url);
+        }
+
+        var caughtUp = Run($"pull --ff-only origin {baseBranch}");
+
+        return new JournalEntry(
+            JournalOutcome.Merged,
+            hash,
+            $"Committed {hash}, opened {url} and merged it." +
+            (caughtUp.Ok ? string.Empty : $" The local {baseBranch} could not fast-forward to the merge yet: {caughtUp.Tail(2)}"),
+            Unpushed(),
+            url);
+    }
+
+    /// <summary>A branch name out of a commit subject: short, lower case, safe for git and for a URL.</summary>
+    public static string Slug(string subject)
+    {
+        var kept = new string([.. subject.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-')]);
+        var slug = string.Join('-', kept.Split('-', StringSplitOptions.RemoveEmptyEntries));
+
+        if (slug.Length > 40)
+        {
+            var cut = slug.LastIndexOf('-', 40);
+            slug = cut > 10 ? slug[..cut] : slug[..40];
+        }
+
+        return slug.Length == 0 ? "cycle" : slug;
     }
 
     /// <summary>
@@ -175,6 +305,11 @@ public sealed class RepoJournal(SisyphosPaths paths, TimeProvider? clock = null)
     /// <summary>Pushes anything waiting. Called on a timer and after the operator fixes the network.</summary>
     public JournalEntry Drain()
     {
+        if (_publication.Read().Mode is PublishMode.Local)
+        {
+            return new JournalEntry(JournalOutcome.KeptLocal, null, "This project stays on this machine by the operator's choice; there is nothing to push.", 0);
+        }
+
         var waiting = Unpushed();
         if (waiting == 0)
         {

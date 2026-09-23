@@ -39,21 +39,49 @@ public static class Shell
     /// </remarks>
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(15);
 
-    public static Ran Run(string file, string arguments, string workingDirectory, TimeSpan? timeout = null)
+    public static Ran Run(string file, string arguments, string workingDirectory, TimeSpan? timeout = null) =>
+        Start(new ProcessStartInfo { FileName = file, Arguments = arguments }, workingDirectory, timeout, null);
+
+    /// <summary>
+    /// Runs a command whose arguments are passed one by one, never assembled into a string.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ For anything carrying text somebody wrote — a pull request title, a path with spaces and
+    /// an accent. An argument string assembled by hand is one quote away from being a different
+    /// command; the argument list is quoted by the runtime, for the program at the other end.
+    /// </remarks>
+    /// <param name="environment">Extra variables, such as the ones that stop a tool from prompting.</param>
+    public static Ran Run(
+        string file,
+        IReadOnlyList<string> arguments,
+        string workingDirectory,
+        TimeSpan? timeout = null,
+        IReadOnlyDictionary<string, string>? environment = null)
+    {
+        var info = new ProcessStartInfo { FileName = file };
+        foreach (var argument in arguments)
+        {
+            info.ArgumentList.Add(argument);
+        }
+
+        return Start(info, workingDirectory, timeout, environment);
+    }
+
+    private static Ran Start(
+        ProcessStartInfo info,
+        string workingDirectory,
+        TimeSpan? timeout,
+        IReadOnlyDictionary<string, string>? environment)
     {
         var started = Stopwatch.StartNew();
         var output = new StringBuilder();
 
-        var info = new ProcessStartInfo
-        {
-            FileName = file,
-            Arguments = arguments,
-            WorkingDirectory = workingDirectory,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-        };
+        info.WorkingDirectory = workingDirectory;
+        info.UseShellExecute = false;
+        info.RedirectStandardOutput = true;
+        info.RedirectStandardError = true;
+        info.CreateNoWindow = true;
+        var file = info.FileName;
 
         // ⚠️ The same wash the chair launcher does, for the same reason and one more: a build that
         // reads CLAUDE_* is a build whose result depends on who started it.
@@ -62,6 +90,11 @@ public static class Shell
             .ToList())
         {
             info.Environment.Remove(name);
+        }
+
+        foreach (var (name, value) in environment ?? new Dictionary<string, string>())
+        {
+            info.Environment[name] = value;
         }
 
         Process process;

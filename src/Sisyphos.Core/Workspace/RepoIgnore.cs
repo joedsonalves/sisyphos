@@ -89,6 +89,40 @@ public static class RepoIgnore
     }
 
     /// <summary>
+    /// Adds several patterns to the tracked <c>.gitignore</c> under one comment, skipping any that
+    /// git already ignores.
+    /// </summary>
+    /// <remarks>
+    /// For a new project's first rules — secrets, and what the stack regenerates. One comment for the
+    /// group rather than three lines per pattern: the file is the operator's, and a wall of identical
+    /// comments is a file nobody reads to the end.
+    /// </remarks>
+    /// <returns>The patterns that were actually added.</returns>
+    public static IReadOnlyList<string> MustNotBePublished(string repositoryRoot, IReadOnlyList<string> patterns, string reason)
+    {
+        if (!Directory.Exists(Path.Combine(repositoryRoot, ".git")))
+        {
+            return [];
+        }
+
+        var missing = patterns.Where(p => !Already(repositoryRoot, p)).ToList();
+        if (missing.Count == 0)
+        {
+            return [];
+        }
+
+        Append(
+            Path.Combine(repositoryRoot, ".gitignore"),
+            [
+                $"# SISYPHOS added these: {reason}",
+                "# In .gitignore rather than .git/info/exclude because they must not be published from any clone.",
+                .. missing,
+            ]);
+
+        return missing;
+    }
+
+    /// <summary>
     /// Adds a pattern to this clone's <c>.git/info/exclude</c>.
     /// </summary>
     /// <remarks>

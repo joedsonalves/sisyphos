@@ -70,7 +70,33 @@ public sealed class CharterStore(SisyphosPaths paths)
         }
 
         var markdown = File.ReadAllText(paths.CharterFile);
+
+        // ⚠️ Brought up to date in place, line by line, never by re-rendering: a supervisor may have
+        // added a section of its own, and a parse-and-render round trip would drop it without a word.
+        if (Refresh(markdown) is { } refreshed)
+        {
+            File.WriteAllText(paths.CharterFile, refreshed, new UTF8Encoding(false));
+            markdown = refreshed;
+        }
+
         return new CharterReading(Charter.Parse(markdown), Drift(markdown));
+    }
+
+    /// <summary>
+    /// Replaces clauses that carry an earlier official wording with the one in force. Null when there
+    /// is nothing to replace.
+    /// </summary>
+    private static string? Refresh(string markdown)
+    {
+        var updated = markdown;
+
+        foreach (var old in ImmutableClauses.Superseded)
+        {
+            var current = ImmutableClauses.All.First(c => c.Id == old.Id);
+            updated = updated.Replace($"- **{old.Id}** {old.Text}", $"- **{current.Id}** {current.Text}", StringComparison.Ordinal);
+        }
+
+        return ReferenceEquals(updated, markdown) || updated == markdown ? null : updated;
     }
 
     /// <summary>Writes the charter, always with the clauses as code has them.</summary>

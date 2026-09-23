@@ -55,6 +55,9 @@ public sealed class PairWatch(SisyphosHost host, RepoFacts repo)
     /// </remarks>
     public Func<ChairKind, DateTimeOffset?>? AsleepUntil { get; init; }
 
+    /// <summary>Whether the operator keeps this project on this machine, so publishing it is a wire.</summary>
+    public Func<bool>? KeptLocal { get; init; }
+
     /// <summary>Paths the current mission named, per chair. Empty means the mission named none.</summary>
     private readonly Dictionary<ChairKind, IReadOnlyList<string>> _mission = [];
 
@@ -176,6 +179,7 @@ public sealed class PairWatch(SisyphosHost host, RepoFacts repo)
         var now = _clock.GetUtcNow();
         var beat = Beat(chair);
         var asleep = Asleep(chair, now);
+        var local = Local();
 
         lock (_gate)
         {
@@ -197,7 +201,8 @@ public sealed class PairWatch(SisyphosHost host, RepoFacts repo)
                 _gateBrokenSince is { } broken ? now - broken : null,
                 Tripwires.MedianOf(host.ClosedTurns),
                 _mission.TryGetValue(chair, out var mentioned) ? mentioned : [],
-                asleep);
+                asleep,
+                local);
         }
     }
 
@@ -257,6 +262,18 @@ public sealed class PairWatch(SisyphosHost host, RepoFacts repo)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return null;
+        }
+    }
+
+    private bool Local()
+    {
+        try
+        {
+            return KeptLocal?.Invoke() ?? false;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 

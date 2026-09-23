@@ -58,7 +58,15 @@ internal static class Program
         }
 
         var root = Argument(args, "--root") ?? Directory.GetCurrentDirectory();
-        var paths = SisyphosPaths.Discover(root);
+
+        // ⚠️ A new project is where it was asked to be, never the repository around it. Discovery
+        // walks up looking for a .git, so `start --root ...\SISYPHOS\newapp` on a folder that does not
+        // exist yet would have found SISYPHOS itself and set the pair to work on the wrong project.
+        var paths = string.Equals(args[0], "start", StringComparison.OrdinalIgnoreCase) &&
+                    Argument(args, "--root") is { } asked &&
+                    (!Directory.Exists(asked) || !Directory.EnumerateFileSystemEntries(asked).Any())
+            ? new SisyphosPaths(Directory.CreateDirectory(asked).FullName)
+            : SisyphosPaths.Discover(root);
         var host = new SisyphosHost(paths, memory: new FileChairMemory(paths));
         var windows = new WindowsChairWindows();
         var launcher = new PairLauncher(host, windows, new ChairLaunchPlanner(paths), new FolderTrust());
@@ -93,6 +101,7 @@ internal static class Program
             "alarms" => Talk(paths, "GET", "alarms", null),
             "clock" => Clock(args),
             "stop" => Stop(paths, args),
+            "publish" => Publish(paths, args),
             "go" => Go(paths, args),
             "quota" => Quota(paths, args),
             "journal" => Talk(paths, args.Contains("--push") ? "POST" : "GET", "journal", null),
@@ -633,6 +642,7 @@ internal static class Program
         {
             Heartbeat = pulse.LastWritten,
             AsleepUntil = alarms.NextFor,
+            KeptLocal = () => new PublicationStore(paths).Read().Mode is PublishMode.Local,
         };
 
         // ⚠️ Not just Resume + Adopt, which is what this was and which is why a power cut ended the
@@ -648,7 +658,7 @@ internal static class Program
         }
         var rotation = new ChairRotation(host, ceiling, launcher, courier, engine, new RepoFacts(paths), paths);
         var bridge = new BridgeServer(
-            host, engine, new Interview(paths), quota, courier, models, new RepoJournal(paths), watch,
+            host, engine, new Interview(paths), quota, courier, models, new RepoJournal(paths, github: new GitHubCli()), watch,
             new ButtonBoard(paths), rotation, ceiling, config.Models.Worker, alarms);
 
         // ⚠️ This is the link that closes the cycle, and it was missing until the very end: the
@@ -1076,6 +1086,99 @@ internal static class Program
 
         sign.Lift(act);
         Console.WriteLine("Started again. What was kept while stopped — verdicts, dossiers, wake calls — goes out on the next tick.");
+        return 0;
+    }
+
+    /// <summary>
+    /// Where the operator said the work goes, from the flags, from their own sentence, or by default.
+    /// </summary>
+    /// <remarks>
+    /// Null means "keep what is there": a project that already chose is not re-chosen by a restart.
+    /// Two things override that — a flag, which is the operator choosing now, and a sentence that says
+    /// "keep it local", because the latest word on not publishing always wins. Nothing in a sentence
+    /// ever makes a project public; only --public does.
+    /// </remarks>
+    private static PublicationChoice? PublicationFor(SisyphosPaths paths, string objective, string[] args)
+    {
+        var act = OperatorAct.Ran(OperatorAct.ThePublication, "sisyphos start");
+        var isPublic = args.Contains("--public");
+
+        if (args.Contains("--local"))
+        {
+            return new PublicationChoice(PublishMode.Local, false, "the operator passed --local to sisyphos start", act);
+        }
+
+        if (args.Contains("--push"))
+        {
+            return new PublicationChoice(PublishMode.Push, isPublic, "the operator passed --push to sisyphos start", act);
+        }
+
+        if (args.Contains("--pr"))
+        {
+            return new PublicationChoice(PublishMode.PullRequest, isPublic, "the operator passed --pr to sisyphos start", act);
+        }
+
+        if (Publication.LocalPhrase(objective) is { } said)
+        {
+            return new PublicationChoice(PublishMode.Local, false, $"the operator's own sentence says so (\"{said}\")", act);
+        }
+
+        if (new PublicationStore(paths).Chosen)
+        {
+            return null;
+        }
+
+        var github = new GitHubCli().Ready(paths.RepositoryRoot);
+        return github.Ready
+            ? new PublicationChoice(
+                PublishMode.PullRequest,
+                isPublic,
+                $"nothing was said about it and GitHub is ready ({github.Says}), so every accepted cycle becomes a pull request",
+                act)
+            : new PublicationChoice(
+                PublishMode.Push,
+                isPublic,
+                $"nothing was said about it and GitHub is not ready ({github.Says}), so accepted cycles are pushed when a remote exists",
+                act);
+    }
+
+    /// <summary>Shows, and on the operator's word changes, where this project's work goes.</summary>
+    private static int Publish(SisyphosPaths paths, string[] args)
+    {
+        var store = new PublicationStore(paths);
+        PublishMode? wanted =
+            args.Contains("--local") ? PublishMode.Local
+            : args.Contains("--push") ? PublishMode.Push
+            : args.Contains("--pr") ? PublishMode.PullRequest
+            : null;
+
+        if (wanted is null)
+        {
+            var current = store.Read();
+            Console.WriteLine(current.Describe());
+            Console.WriteLine($"because   {current.Because}");
+            Console.WriteLine($"set by    {current.SetBy}");
+            Console.WriteLine();
+            Console.WriteLine("Change it with --local, --push or --pr (add --public for a public repository).");
+            return 0;
+        }
+
+        if (Environment.GetEnvironmentVariable("SISYPHOS_CHAIR") is { Length: > 0 } chair)
+        {
+            Console.Error.WriteLine(
+                $"This is the {chair} chair, and where the operator's work goes is the operator's choice (clause I2). " +
+                "Say what you think in your envelope.");
+            return 2;
+        }
+
+        var written = store.Write(
+            wanted.Value,
+            args.Contains("--public"),
+            Argument(args, "--because") ?? "the operator chose it with sisyphos publish",
+            OperatorAct.Ran(OperatorAct.ThePublication, "sisyphos publish"));
+
+        Console.WriteLine(written.Describe());
+        Console.WriteLine("The journal reads this on every cycle; nothing needs restarting.");
         return 0;
     }
 
@@ -1847,6 +1950,9 @@ internal static class Program
 
               start  --text "<what you want done>"             the whole night, in one command
                      [--root <dir>] [--ask-me]                 --ask-me keeps buttons waiting for you
+                     [--local | --push | --pr] [--public]      where accepted work goes (default: a PR on
+                                                               a private GitHub repository, when gh is ready)
+              publish [--local | --push | --pr] [--public]      shows or changes where accepted work goes
               open   --chair supervisor|worker [--root <dir>]   opens the chair's window
               close  --chair supervisor|worker [--root <dir>]   closes it, by window, never by process
               trust  [--grant] [--because "<why>"]               whether Claude Code opens here without asking
@@ -2036,11 +2142,23 @@ internal static class Program
     /// </remarks>
     private static int Start(SisyphosHost host, PairLauncher launcher, SisyphosPaths paths, string[] args)
     {
+        // Another folder is another delegation: a chair starting a pair somewhere else is the pair
+        // choosing its own next project, which the Charter keeps for the operator.
+        if (Environment.GetEnvironmentVariable("SISYPHOS_CHAIR") is { Length: > 0 } inside)
+        {
+            Console.Error.WriteLine($"This is the {inside} chair. Starting a pair is the operator's to do.");
+            return 2;
+        }
+
         var objective = Argument(args, "--text") ?? Argument(args, "--do") ?? string.Empty;
 
         Console.WriteLine($"project   {paths.RepositoryRoot}");
 
-        foreach (var step in new StandingStart(paths).Prepare(objective, handsOff: !args.Contains("--ask-me")))
+        foreach (var step in new StandingStart(paths).Prepare(
+                     objective,
+                     handsOff: !args.Contains("--ask-me"),
+                     publication: PublicationFor(paths, objective, args),
+                     github: new GitHubCli()))
         {
             Console.WriteLine($"{step.Name,-10}{(step.Done ? "set" : "kept")}  {step.Says}");
         }

@@ -46,6 +46,11 @@
   "elevation.anyway": "Abrir mesmo assim",
   "elevation.cancel": "Cancelar",
 
+  "publish.local": "local — nada sai desta máquina",
+  "publish.push": "cada ciclo aceito é enviado ao GitHub",
+  "publish.pr": "cada ciclo aceito vira um PR no GitHub (privado) e é mergeado",
+  "publish.prPublic": "cada ciclo aceito vira um PR no GitHub (público) e é mergeado",
+
   "stop.button": "PARAR TUDO",
   "stop.title": "Parado por {0} em {1}",
   "stop.explain": "Nada novo chega às cadeiras. Cada uma foi avisada, uma vez, para fechar o envelope e não fazer mais nada — e todo robô que o par iniciou deve sair sozinho ao ver o arquivo STOP. O que chegar enquanto isso fica guardado e sai quando você retomar. Só você retoma.",

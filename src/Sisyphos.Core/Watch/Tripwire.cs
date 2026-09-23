@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 using Sisyphos.Core.Git;
 using Sisyphos.Core.Pair;
 
@@ -27,7 +29,8 @@ public sealed record WatchState(
     TimeSpan? GateBrokenFor,
     TimeSpan? MedianTurn,
     IReadOnlyList<string> MissionMentioned,
-    DateTimeOffset? AsleepUntil = null);
+    DateTimeOffset? AsleepUntil = null,
+    bool KeptLocal = false);
 
 /// <param name="Wire">Which wire.</param>
 /// <param name="Says">What was seen, in words the supervisor reads.</param>
@@ -65,6 +68,11 @@ public static class Tripwires
     /// <summary>How many times the median a turn may run before it is worth mentioning.</summary>
     public static int TooLongMultiple { get; } = 3;
 
+    /// <summary>What publishes a project: a push, a new remote, a repository, a pull request, a release.</summary>
+    private static readonly Regex Publishes = new(
+        @"\bgit\b.*\b(push|remote\s+(add|set-url))\b|\bgh\s+(repo\s+create|pr\s+create|release\s+create)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     public static IReadOnlyList<TripwireHit> Check(WatchState state)
     {
         var hits = new List<TripwireHit>();
@@ -81,6 +89,18 @@ public static class Tripwires
                     "That is the class of command that loses earlier cycles' work.",
                     Urgent: true));
             }
+        }
+
+        // 1b. A project the operator keeps local, being published. Urgent for the same reason as
+        //     destructive git and worse: a push can be reverted, and publishing cannot be unpublished.
+        //     The operator chose this project stays on the machine; no chair may decide otherwise.
+        if (state.KeptLocal && state.Commands.FirstOrDefault(Publishes.IsMatch) is { } published)
+        {
+            hits.Add(new TripwireHit(
+                "publishing-a-local-project",
+                $"The operator keeps this project on this machine, and the {state.Chair} chair ran: {Short(published)}. " +
+                "Publishing cannot be undone the way a commit can.",
+                Urgent: true));
         }
 
         // 2. Drift: a file changed that the mission did not mention. Honest drift is the ordinary

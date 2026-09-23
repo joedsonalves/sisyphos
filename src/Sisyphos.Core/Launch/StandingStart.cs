@@ -2,6 +2,7 @@ using System.Text.Json;
 
 using Sisyphos.Core.Buttons;
 using Sisyphos.Core.Delegation;
+using Sisyphos.Core.Git;
 using Sisyphos.Core.Pair;
 using Sisyphos.Core.Workspace;
 
@@ -11,6 +12,13 @@ namespace Sisyphos.Core.Launch;
 /// <param name="Done">False when it was already the case and nothing was written.</param>
 /// <param name="Says">The detail worth reading.</param>
 public sealed record StartStep(string Name, bool Done, string Says);
+
+/// <summary>Where the operator said this project's work goes, and the act that says it was them.</summary>
+/// <param name="Mode">Local, push, or pull request.</param>
+/// <param name="Public">Whether a repository created for it is public.</param>
+/// <param name="Because">Why, in words the chairs will read.</param>
+/// <param name="Act">The operator's own act. Nothing in Core can make one.</param>
+public sealed record PublicationChoice(PublishMode Mode, bool Public, string Because, Reflexive.OperatorAct Act);
 
 /// <summary>
 /// Everything that has to be true before a pair can be told to go, done in one act.
@@ -69,7 +77,13 @@ public sealed class StandingStart(SisyphosPaths paths, FolderTrust? trust = null
     /// <summary>Does everything, in the order that has to hold, and says what it changed.</summary>
     /// <param name="objective">The operator's own words. Seeds the charter when there is none.</param>
     /// <param name="handsOff">Whether the pair may invoke its own buttons.</param>
-    public IReadOnlyList<StartStep> Prepare(string objective, bool handsOff = true)
+    /// <param name="publication">Where the work goes, when the operator said; null keeps what is there.</param>
+    /// <param name="github">GitHub, for creating a new project's repository. A fake in tests.</param>
+    public IReadOnlyList<StartStep> Prepare(
+        string objective,
+        bool handsOff = true,
+        PublicationChoice? publication = null,
+        IGitHub? github = null)
     {
         // ⚠️ First, and it is not tidiness. Every step below writes under the state root, and the
         // only reason this worked without it was that granting trust created the directory in
@@ -78,12 +92,19 @@ public sealed class StandingStart(SisyphosPaths paths, FolderTrust? trust = null
         // restart, and the first happens once.
         paths.EnsureCreated();
 
-        var steps = new List<StartStep>
+        // ⚠️ Publication before the repository, because the repository step needs to know whether a
+        // remote may be created at all — and for a project the operator keeps local, the answer is
+        // never, whatever else is true.
+        var steps = new List<StartStep> { Publish(publication) };
+
+        foreach (var step in new RepoBootstrap(paths, github).Ensure(new PublicationStore(paths).Read()))
         {
-            Trust(),
-            Charter(objective),
-            Pair(),
-        };
+            steps.Add(new StartStep(step.Name, step.Done, step.Says));
+        }
+
+        steps.Add(Trust());
+        steps.Add(Charter(objective));
+        steps.Add(Pair());
 
         if (handsOff)
         {
@@ -141,6 +162,19 @@ public sealed class StandingStart(SisyphosPaths paths, FolderTrust? trust = null
 
         store.EnsureSeeded(objective);
         return new StartStep("charter", true, "Seeded from what you said. The supervisor rewrites it as it learns.");
+    }
+
+    private StartStep Publish(PublicationChoice? choice)
+    {
+        var store = new PublicationStore(paths);
+
+        if (choice is null)
+        {
+            return new StartStep("publish", false, store.Read().Describe());
+        }
+
+        var written = store.Write(choice.Mode, choice.Public, choice.Because, choice.Act);
+        return new StartStep("publish", true, $"{written.Describe()} Because {written.Because}.");
     }
 
     private StartStep Pair()

@@ -60,6 +60,20 @@ public sealed record OperatorAct
     public static string PhraseFor(string about) =>
         about == TheResume ? "yes, resume the pair" : $"yes, promote {about}";
 
+    /// <summary>What an act that chooses where a project's work goes is about.</summary>
+    public const string ThePublication = "publication";
+
+    /// <summary>
+    /// The operator ran a command of their own at a terminal — <c>sisyphos start</c>, <c>sisyphos publish</c>.
+    /// </summary>
+    /// <remarks>
+    /// For choices that are the operator's by their nature and cost nothing to undo, where a typed
+    /// sentence would be ceremony: naming the folder to work in, saying it stays local. The CLI refuses
+    /// it inside a chair, and nothing in Core calls it — the same two guarantees as the other two.
+    /// </remarks>
+    public static OperatorAct Ran(string about, string command, TimeProvider? clock = null) =>
+        Make(about, $"The operator ran `{Words(command, nameof(command))}` at a terminal.", clock);
+
     /// <summary>The operator clicked it, in their own window.</summary>
     public static OperatorAct Clicked(string about, string where, TimeProvider? clock = null) =>
         Make(about, $"The operator clicked it in {Words(where, nameof(where))}.", clock);
