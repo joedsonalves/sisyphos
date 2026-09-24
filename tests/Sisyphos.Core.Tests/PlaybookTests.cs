@@ -120,6 +120,23 @@ public sealed class PlaybookTests
         Assert.Contains(rule, Playbooks.Text("sisyphos-markets"), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("An open tab")]
+    [InlineData("never open the withdrawal, transfer, or API-management pages")]
+    [InlineData("A file")]
+    [InlineData("Never copy it into the project")]
+    [InlineData("A `.env`")]
+    [InlineData("git check-ignore .env")]
+    [InlineData(".sisyphos\\secrets\\secret-N.txt")]
+    [InlineData("Never write a limit\n   you chose as if the operator had written it")]
+    public void The_markets_playbook_takes_access_the_way_the_operator_gives_it(string rule)
+    {
+        // The operator, 24/09/2026: "I will just point, in the prompt, that the tab is open on the site,
+        // or point at the file with the API, or put it in .env and explain the format." Each route is
+        // pinned with the rule that keeps it safe, so an edit that drops one fails with its name on it.
+        Assert.Contains(rule, Playbooks.Text("sisyphos-markets").ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_new_app_playbook_asks_for_the_operators_voice_and_no_trailers()
     {

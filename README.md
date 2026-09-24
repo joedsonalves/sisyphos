@@ -314,7 +314,7 @@ sees them by name and opens the one that fits:
 |---|---|
 | `sisyphos-new-app` | building from nothing: PRD first, a real gate before any feature, one commit per update in your voice |
 | `sisyphos-clock` | anything that happens at a time: candle closes, CI runs, market opens — sleep, don't poll |
-| `sisyphos-markets` | trading: paper first, your written limits, keys that cannot withdraw, results read from the exchange, a bot that obeys STOP |
+| `sisyphos-markets` | trading: paper until your order points at a real account (an open tab, a key file, a `.env`), the limits from your words, keys that never leave where you put them, results read from the exchange, a bot that obeys STOP |
 | `sisyphos-hunt` | hunting bugs with a shape — the inputs and conditions that break real software — instead of reading and declaring it fine |
 | `sisyphos-research` | deciding what to build next from what people actually ask for, with the source cited |
 | `sisyphos-looks` | making the app and its README look like a product, from real screenshots |
