@@ -67,7 +67,7 @@ public sealed class BridgeServer : IAsyncDisposable
     private readonly QuotaWatch _quota;
     private readonly Courier? _courier;
     private readonly ModelSwitch? _models;
-    private readonly string? _workerModel;
+    private readonly Func<PairConfig>? _pair;
     private readonly RepoJournal _journal;
     private readonly PairWatch _watch;
 
@@ -112,7 +112,7 @@ public sealed class BridgeServer : IAsyncDisposable
         ButtonBoard? buttons = null,
         ChairRotation? rotation = null,
         CeilingWatch? ceiling = null,
-        string? workerModel = null,
+        Func<PairConfig>? pair = null,
         AlarmClock? alarms = null,
         StopSign? stop = null,
         int port = 0)
@@ -123,7 +123,7 @@ public sealed class BridgeServer : IAsyncDisposable
         _quota = quota;
         _courier = courier;
         _models = models;
-        _workerModel = workerModel;
+        _pair = pair;
         _journal = journal ?? new RepoJournal(host.Paths);
         _facts = new RepoFacts(host.Paths);
         _watch = watch ?? new PairWatch(host, _facts);
@@ -690,13 +690,9 @@ public sealed class BridgeServer : IAsyncDisposable
                 // ran on whatever the operator last left in that window, and the plan quietly
                 // described a chair nobody was configuring. Ensure is a no-op when the chair is
                 // already believed to be on that model, so the prompt cache survives the common case.
-                if (to is ChairKind.Worker && _models is not null && _workerModel is { Length: > 0 } wanted)
+                if (to is ChairKind.Worker)
                 {
-                    var put = _models.Ensure(to, wanted);
-                    if (put.Asked)
-                    {
-                        Logged?.Invoke(put.Said);
-                    }
+                    PutWorkerOnWhatIsInForce();
                 }
 
                 var from = to is ChairKind.Worker ? ChairKind.Supervisor : ChairKind.Worker;
@@ -1362,6 +1358,33 @@ public sealed class BridgeServer : IAsyncDisposable
         return string.Join("; ", said);
     }
 
+    /// <summary>
+    /// Puts the worker on the model and effort in force, before it reads its next mission.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ Read from <c>pair.json</c> here, at the turn, and not held from startup. The operator changes
+    /// these in the window while a pair is running, and a bridge that kept what it read at startup
+    /// would go on paying for the old model all night while the screen showed the new one.
+    /// </remarks>
+    private void PutWorkerOnWhatIsInForce()
+    {
+        if (_models is null || _pair is null)
+        {
+            return;
+        }
+
+        var config = _pair();
+        foreach (var put in (ModelChange[])[
+                     _models.Ensure(ChairKind.Worker, config.Models.Worker),
+                     _models.EnsureEffort(ChairKind.Worker, config.Effort.Worker)])
+        {
+            if (put.Asked)
+            {
+                Logged?.Invoke(put.Said);
+            }
+        }
+    }
+
     /// <summary>Opens the worker's next turn for a held mission, the way a verdict would have.</summary>
     private string? OpenHeldTurn(Alarm held)
     {
@@ -1372,14 +1395,7 @@ public sealed class BridgeServer : IAsyncDisposable
             var turn = _host.OpenTurn(ChairKind.Worker, _facts.Head());
             _watch.MissionGiven(ChairKind.Worker, held.Letter ?? string.Empty);
 
-            if (_models is not null && _workerModel is { Length: > 0 } wanted)
-            {
-                var put = _models.Ensure(ChairKind.Worker, wanted);
-                if (put.Asked)
-                {
-                    Logged?.Invoke(put.Said);
-                }
-            }
+            PutWorkerOnWhatIsInForce();
 
             return turn.Id;
         }

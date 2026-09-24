@@ -23,6 +23,7 @@ using Sisyphos.Core.Safety;
 using Sisyphos.Core.Sessions;
 using Sisyphos.Core.Skills;
 using Sisyphos.Core.Timing;
+using Sisyphos.Core.Triage;
 using Sisyphos.Core.Workspace;
 using Sisyphos.Windows;
 
@@ -94,11 +95,14 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, (BridgeLife Life, int? Pid)> _bridges = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _launched = new(StringComparer.OrdinalIgnoreCase);
     private readonly string? _cli;
+    private readonly string? _asked;
     private readonly DispatcherTimer _refresh;
     private IReadOnlyList<SessionSummary> _sessions = [];
     private SessionView? _view;
     private string? _pendingPick;
     private string? _pendingSays;
+    private List<string?> _supervisorModels = [];
+    private List<string> _workerModels = [];
     private bool _picking;
     private bool _busy;
     private int _probing;
@@ -117,6 +121,7 @@ public partial class MainWindow : Window
         AvaloniaXamlLoader.Load(this);
 
         _cli = FindCli(cli);
+        _asked = root;
         _text = Localizer.For();
 
         var picker = this.FindControl<ComboBox>("LanguagePicker")!;
@@ -216,6 +221,18 @@ public partial class MainWindow : Window
         Label("DeleteYes", "session.delete.yes");
         Label("DeleteNo", "session.delete.no");
 
+        Text("ModelsTitle", "models.title");
+        Text("ModelsExplain", "models.explain");
+        Text("SupervisorModelLabel", "chair.supervisor");
+        Text("WorkerModelLabel", "chair.worker");
+        Label("SaveModelsButton", "models.save");
+
+        if (_view is { } shown)
+        {
+            // The choices are words too; loading them again puts them in the new language.
+            LoadModels(shown);
+        }
+
         Text("ButtonsTitle", "buttons.title");
         Text("SelfTitle", "self.title");
         Label("PromoteButton", "self.promote");
@@ -249,7 +266,18 @@ public partial class MainWindow : Window
     private void RefreshSessions(bool force = false)
     {
         var sessions = new List<SessionSummary>();
-        foreach (var root in _registry.Roots())
+
+        // A folder named on the command line is listed even if nothing registered it yet — the window
+        // opened on a project is a window about that project.
+        var roots = _registry.Roots().ToList();
+        if (_asked is { } asked &&
+            Directory.Exists(Path.Combine(asked, ".sisyphos")) &&
+            !roots.Any(r => Same(r, asked)))
+        {
+            roots.Add(Path.GetFullPath(asked).TrimEnd(Path.DirectorySeparatorChar));
+        }
+
+        foreach (var root in roots)
         {
             try
             {
@@ -363,6 +391,7 @@ public partial class MainWindow : Window
         if (_view is null || !Same(_view.Paths.RepositoryRoot, root))
         {
             _view = new SessionView(new SisyphosPaths(root));
+            LoadModels(_view);
             this.FindControl<TextBox>("OrderBox")!.Text = string.Empty;
             this.FindControl<TextBlock>("SessionSays")!.Text = string.Empty;
             this.FindControl<Border>("DeleteBand")!.IsVisible = false;
@@ -491,6 +520,11 @@ public partial class MainWindow : Window
     {
         var chairs = new List<ChairRow>();
 
+        // ⚠️ From pair.json, not from the host's belief. What a chair was last asked to run lives in the
+        // bridge's process; this window's host never asked anything, so the belief here was always
+        // empty and the line always read "—" while the pair was on a model the operator had chosen.
+        var config = PairConfig.ReadOr(view.Paths, PairConfig.Default);
+
         foreach (var kind in (ChairKind[])[ChairKind.Supervisor, ChairKind.Worker])
         {
             view.Host.Resume(kind);
@@ -510,7 +544,12 @@ public partial class MainWindow : Window
                 (open is null
                     ? _text["chair.idle"]
                     : _text.Format("chair.working", Elapsed(DateTimeOffset.UtcNow - open.OpenedAt))) + asleep + rhythm,
-                $"{_text["chair.model"]}: {seat.Model ?? "—"}",
+                _text.Format(
+                    "chair.modelLine",
+                    kind is ChairKind.Worker
+                        ? config.Models.Worker
+                        : config.Models.Pinned ?? _text.Format("chair.ladder", config.Models.Reading, config.Models.Audit),
+                    config.Effort.For(kind) ?? _text["effort.short"]),
                 seat.Window?.Title ?? string.Empty));
         }
 
@@ -581,6 +620,144 @@ public partial class MainWindow : Window
 
         this.FindControl<TextBlock>("SelfMeans")!.Text =
             waiting is not null && staged is null ? SelfBuild.WhatPromotionMeans(waiting) : string.Empty;
+    }
+
+    // ---- model and effort -----------------------------------------------------------------------
+
+    /// <summary>Fills the model and effort choices from the session's <c>pair.json</c>.</summary>
+    /// <remarks>
+    /// Loaded when a session is picked and after a save — never on the one-second refresh, which would
+    /// put back what the operator had just chosen and not yet saved.
+    /// </remarks>
+    private void LoadModels(SessionView view)
+    {
+        var says = this.FindControl<TextBlock>("ModelsSays")!;
+        var save = this.FindControl<Button>("SaveModelsButton")!;
+
+        PairConfig config;
+        try
+        {
+            config = PairConfig.Read(view.Paths);
+            save.IsEnabled = true;
+            says.Text = string.Empty;
+        }
+        catch (PairConfigUnreadable e)
+        {
+            // Shown, and not saved over: a broken file is the operator's to look at, and writing a
+            // good one on top would throw away whatever they meant by it.
+            config = PairConfig.Default;
+            save.IsEnabled = false;
+            says.Text = _text.Format("models.unreadable", e.Message);
+        }
+
+        var plan = config.Models;
+        var ladder = plan.Pinned is null ? plan : ModelPlan.Default;
+
+        _supervisorModels = [null, .. ModelPlan.Offered];
+        if (plan.Pinned is { } pinned && !_supervisorModels.Contains(pinned))
+        {
+            _supervisorModels.Add(pinned);
+        }
+
+        var supervisor = this.FindControl<ComboBox>("SupervisorModel")!;
+        supervisor.ItemsSource = _supervisorModels
+            .Select(m => m is null ? _text.Format("models.ladder", ladder.Reading, ladder.Audit) : ModelLabel(m))
+            .ToList();
+        supervisor.SelectedIndex = plan.Pinned is null ? 0 : _supervisorModels.IndexOf(plan.Pinned);
+
+        _workerModels = [.. ModelPlan.Offered];
+        if (!_workerModels.Contains(plan.Worker))
+        {
+            _workerModels.Add(plan.Worker);
+        }
+
+        var worker = this.FindControl<ComboBox>("WorkerModel")!;
+        worker.ItemsSource = _workerModels.Select(ModelLabel).ToList();
+        worker.SelectedIndex = _workerModels.IndexOf(plan.Worker);
+
+        foreach (var (name, level) in new[] { ("SupervisorEffort", config.Effort.Supervisor), ("WorkerEffort", config.Effort.Worker) })
+        {
+            var box = this.FindControl<ComboBox>(name)!;
+            box.ItemsSource = new[] { _text["effort.default"] }.Concat(Effort.Levels.Select(l => _text["effort." + l])).ToList();
+            box.SelectedIndex = level is null ? 0 : Effort.Levels.ToList().IndexOf(level) + 1;
+        }
+    }
+
+    private string ModelLabel(string id) => id switch
+    {
+        "claude-opus-5-5" => "claude-opus-5-5  ·  Opus 5.5",
+        "claude-opus-5" => "claude-opus-5  ·  Opus 5",
+        "claude-fable-5-1" => "claude-fable-5-1  ·  Fable 5.1",
+        "claude-sonnet-5" => "claude-sonnet-5  ·  Sonnet 5",
+        "claude-haiku-4-5" => "claude-haiku-4-5  ·  Haiku 4.5",
+        "opus" => "opus  ·  " + _text.Format("models.newest", "Opus"),
+        "sonnet" => "sonnet  ·  " + _text.Format("models.newest", "Sonnet"),
+        "fable" => "fable  ·  " + _text.Format("models.newest", "Fable"),
+        _ => id,
+    };
+
+    /// <summary>Writes the operator's choice into <c>pair.json</c>, keeping the ceilings as they were.</summary>
+    /// <remarks>
+    /// ⚠️ The supervisor's "by the ladder" keeps the rungs apart, which is what makes the cheap read
+    /// cheap: Sonnet on a dossier the machine already summarised, Opus on the audit. Choosing one model
+    /// pins every rung to it, and the ladder goes on deciding how deep, not in which currency.
+    /// </remarks>
+    private void OnSaveModels(object? sender, RoutedEventArgs e)
+    {
+        if (_view is not { } view)
+        {
+            return;
+        }
+
+        var says = this.FindControl<TextBlock>("ModelsSays")!;
+
+        PairConfig current;
+        try
+        {
+            current = PairConfig.Read(view.Paths);
+        }
+        catch (PairConfigUnreadable ex)
+        {
+            says.Text = _text.Format("models.unreadable", ex.Message);
+            return;
+        }
+
+        var supervisorAt = this.FindControl<ComboBox>("SupervisorModel")!.SelectedIndex;
+        var pinned = supervisorAt > 0 && supervisorAt < _supervisorModels.Count ? _supervisorModels[supervisorAt] : null;
+
+        var rungs = pinned is not null
+            ? current.Models.PinnedTo(pinned)
+            : current.Models.Pinned is not null ? current.Models.OnTheLadder() : current.Models;
+
+        var workerAt = this.FindControl<ComboBox>("WorkerModel")!.SelectedIndex;
+        var worker = workerAt >= 0 && workerAt < _workerModels.Count ? _workerModels[workerAt] : current.Models.Worker;
+
+        string? EffortAt(string name) =>
+            this.FindControl<ComboBox>(name)!.SelectedIndex is > 0 and var at && at <= Effort.Levels.Count
+                ? Effort.Levels[at - 1]
+                : null;
+
+        var updated = current with
+        {
+            Models = rungs with { Worker = worker },
+            Effort = new EffortPlan(EffortAt("SupervisorEffort"), EffortAt("WorkerEffort")),
+        };
+
+        try
+        {
+            updated.Write(view.Paths);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            says.Text = ex.Message;
+            return;
+        }
+
+        LoadModels(view);
+        says.Text = _bridges.TryGetValue(view.Paths.RepositoryRoot, out var bridge) && bridge.Life is BridgeLife.Up
+            ? _text["models.saved"]
+            : _text["models.savedOff"];
+        Refresh();
     }
 
     // ---- continue -----------------------------------------------------------------------------

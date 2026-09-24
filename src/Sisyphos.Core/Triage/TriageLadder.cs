@@ -59,6 +59,37 @@ public sealed record ModelPlan(string Reading, string Sample, string Inspection,
         Audit: "claude-opus-5",
         Worker: "claude-opus-5");
 
+    /// <summary>The models offered in the operator's window, newest first, then the aliases.</summary>
+    /// <remarks>
+    /// Checked against the Claude Code on this machine (2.1.281) on 24/09/2026: every id here appears
+    /// in it, and <c>--model</c> takes "an alias for the latest model (e.g. 'fable', 'opus', or
+    /// 'sonnet') or a model's full name". An alias follows the newest release by itself; an id stays
+    /// put. A model written in <c>pair.json</c> that is not on this list is still shown and kept.
+    /// </remarks>
+    public static IReadOnlyList<string> Offered { get; } =
+    [
+        "claude-opus-5-5",
+        "claude-opus-5",
+        "claude-fable-5-1",
+        "claude-sonnet-5",
+        "claude-haiku-4-5",
+        "opus",
+        "sonnet",
+        "fable",
+    ];
+
+    /// <summary>The model every rung runs on, when the operator pinned the supervisor to one; else null.</summary>
+    public string? Pinned =>
+        Reading == Sample && Sample == Inspection && Inspection == Audit ? Reading : null;
+
+    /// <summary>Every rung on one model: the supervisor pinned, the ladder deciding depth only.</summary>
+    public ModelPlan PinnedTo(string model) =>
+        this with { Reading = model, Sample = model, Inspection = model, Audit = model };
+
+    /// <summary>The rungs back on the ladder that ships, the worker left as it is.</summary>
+    public ModelPlan OnTheLadder() =>
+        this with { Reading = Default.Reading, Sample = Default.Sample, Inspection = Default.Inspection, Audit = Default.Audit };
+
     public string For(Rung rung) => rung switch
     {
         Rung.Reading => Reading,
@@ -95,6 +126,13 @@ public sealed class TriageLadder(SisyphosPaths paths, ModelPlan? models = null)
     public int RepetitionAfter { get; init; } = 3;
 
     public ModelPlan Models { get; } = models ?? ModelPlan.Default;
+
+    /// <summary>Where the plan in force is read from at each decision, when it can change under a running bridge.</summary>
+    /// <remarks>
+    /// Set by <c>serve</c> to read <c>pair.json</c>, so a model the operator picks in the window is the
+    /// one the next dossier is judged on — without restarting the bridge that holds the night.
+    /// </remarks>
+    public Func<ModelPlan>? Plan { get; init; }
 
     /// <summary>Paths that force a deeper look when a turn touches them.</summary>
     /// <remarks>
@@ -223,7 +261,7 @@ public sealed class TriageLadder(SisyphosPaths paths, ModelPlan? models = null)
                                    "Whatever is being tried there is not working.");
         }
 
-        return new TriageDecision(floor, reasons, Models.For(floor));
+        return new TriageDecision(floor, reasons, (Plan?.Invoke() ?? Models).For(floor));
     }
 
     /// <summary>How many cycles have closed since anything was looked at above a sample.</summary>

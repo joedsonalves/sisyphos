@@ -187,7 +187,7 @@ internal static class Program
                 ["SISYPHOS_ROOT"] = paths.RepositoryRoot,
                 ["SISYPHOS_STOP_FILE"] = new StopSign(paths).File,
             },
-            Argument(args, "--command") ?? ChairLaunchPlanner.CommandFor(ModelFor(paths, kind)));
+            Argument(args, "--command") ?? ChairLaunchPlanner.CommandFor(ModelFor(paths, kind), EffortFor(paths, kind)));
 
         Console.WriteLine($"session   {result.Session.Id}");
         Console.WriteLine($"title     {result.Plan.Title}");
@@ -622,7 +622,12 @@ internal static class Program
             return 4;
         }
 
-        var ladder = new TriageLadder(paths, config.Models);
+        // ⚠️ Read at every turn, not held from here. The operator changes models and effort in the
+        // window while the pair runs; what was read at startup stays only as the fallback for a
+        // pair.json broken mid-night.
+        PairConfig InForce() => PairConfig.ReadOr(paths, config);
+
+        var ladder = new TriageLadder(paths, config.Models) { Plan = () => InForce().Models };
         var engine = new PairEngine(host, new MachineGate(paths), new RepoFacts(paths), ladder);
         var quota = new QuotaWatch(paths);
 
@@ -678,7 +683,7 @@ internal static class Program
         var rotation = new ChairRotation(host, ceiling, launcher, courier, engine, new RepoFacts(paths), paths);
         var bridge = new BridgeServer(
             host, engine, new Interview(paths), quota, courier, models, new RepoJournal(paths, github: new GitHubCli()), watch,
-            new ButtonBoard(paths), rotation, ceiling, config.Models.Worker, alarms);
+            new ButtonBoard(paths), rotation, ceiling, InForce, alarms);
 
         // ⚠️ This is the link that closes the cycle, and it was missing until the very end: the
         // engine raised DossierReady and nothing listened, so the supervisor was never woken by
@@ -702,6 +707,7 @@ internal static class Program
             if (stopped is null)
             {
                 models.Ensure(ChairKind.Supervisor, decision.Model);
+                models.EnsureEffort(ChairKind.Supervisor, InForce().Effort.Supervisor);
             }
 
             try
@@ -2148,9 +2154,11 @@ internal static class Program
               watch  [--every <seconds>]                        live: who is working, on which model
               triage [--turn <id>]                              the floor for a turn, and why
               model  --chair <c> --to <model>                   asks that chair to switch model
-              pair   [--ceiling <n>] [--model <m>] [--write]  the ceiling and the model plan
+              pair   [--ceiling <n>] [--model <m>] [--write]  the ceiling, the model plan and the effort
                      [--supervisor-ceiling <n>] [--worker-ceiling <n>]
-                     [--worker-model <m>] [--reading/--sample/--inspection/--audit <m>]
+                     [--supervisor-model <m>] [--worker-model <m>]  --supervisor-model pins every rung
+                     [--reading/--sample/--inspection/--audit <m>]
+                     [--effort|--supervisor-effort|--worker-effort low|medium|high|xhigh|max|default]
               windows                                           every SISYPHOS window on screen
 
             turn, verdict, brief and quota go through the running SISYPHOS. Without one, they say
@@ -2182,18 +2190,38 @@ internal static class Program
             return 4;
         }
 
+        // Effort is checked before anything is written: Claude Code ignores a level it does not know,
+        // with a warning nobody reads in a chair's window.
+        foreach (var flag in (string[])["--effort", "--supervisor-effort", "--worker-effort"])
+        {
+            if (Argument(args, flag) is { } given && !Effort.TryRead(given, out _))
+            {
+                Console.Error.WriteLine($"{flag} {given}: effort is one of {string.Join(", ", Effort.Levels)}, or default.");
+                return 2;
+            }
+        }
+
+        var supervisorModel = Argument(args, "--supervisor-model") ?? Argument(args, "--model");
+
         var wanted = current with
         {
             Ceilings = new Ceilings(
                 Supervisor: Number(args, "--supervisor-ceiling") ?? Number(args, "--ceiling") ?? current.Ceilings.Supervisor,
                 Worker: Number(args, "--worker-ceiling") ?? Number(args, "--ceiling") ?? current.Ceilings.Worker),
             Models = new ModelPlan(
-                Reading: Argument(args, "--reading") ?? Argument(args, "--model") ?? current.Models.Reading,
-                Sample: Argument(args, "--sample") ?? Argument(args, "--model") ?? current.Models.Sample,
-                Inspection: Argument(args, "--inspection") ?? Argument(args, "--model") ?? current.Models.Inspection,
-                Audit: Argument(args, "--audit") ?? Argument(args, "--model") ?? current.Models.Audit,
+                Reading: Argument(args, "--reading") ?? supervisorModel ?? current.Models.Reading,
+                Sample: Argument(args, "--sample") ?? supervisorModel ?? current.Models.Sample,
+                Inspection: Argument(args, "--inspection") ?? supervisorModel ?? current.Models.Inspection,
+                Audit: Argument(args, "--audit") ?? supervisorModel ?? current.Models.Audit,
                 Worker: Argument(args, "--worker-model") ?? Argument(args, "--model") ?? current.Models.Worker),
+            Effort = new EffortPlan(
+                Supervisor: Chosen(Argument(args, "--supervisor-effort") ?? Argument(args, "--effort"), current.Effort.Supervisor),
+                Worker: Chosen(Argument(args, "--worker-effort") ?? Argument(args, "--effort"), current.Effort.Worker)),
         };
+
+        // A flag left out keeps what was there; "default" says Claude Code's own, out loud.
+        static string? Chosen(string? given, string? current) =>
+            given is null ? current : Effort.TryRead(given, out var level) ? level : current;
 
         if (args.Contains("--write"))
         {
@@ -2213,13 +2241,15 @@ internal static class Program
             Console.WriteLine("No pair.json here, so these are the built-in defaults.");
         }
 
-        // ⚠️ Said out loud because a running bridge holds what it read at startup. An operator who
-        // edits the ceiling and watches the chair rotate at the old number would reasonably
-        // conclude the setting does not work.
+        // ⚠️ Said out loud because a running bridge holds the ceilings it read at startup. An operator
+        // who edits the ceiling and watches the chair rotate at the old number would reasonably
+        // conclude the setting does not work. Models and effort are read at every turn.
         if (File.Exists(paths.BridgeHandshakeFile))
         {
             Console.WriteLine();
-            Console.WriteLine("A bridge is running. It read this at startup and keeps what it read — restart it to pick this up.");
+            Console.WriteLine(
+                "If a bridge is running: models and effort are read at each chair's next turn; the ceilings " +
+                "were read at startup and need it restarted.");
         }
 
         return 0;
@@ -2235,18 +2265,12 @@ internal static class Program
     /// refuses on that file, loudly, and refusing here as well would mean a broken settings file
     /// costs the operator the ability to open a window and look.
     /// </remarks>
-    private static string ModelFor(SisyphosPaths paths, ChairKind chair)
-    {
-        try
-        {
-            var models = PairConfig.Read(paths).Models;
-            return chair is ChairKind.Worker ? models.Worker : models.Reading;
-        }
-        catch (PairConfigUnreadable)
-        {
-            return chair is ChairKind.Worker ? ModelPlan.Default.Worker : ModelPlan.Default.Reading;
-        }
-    }
+    private static string ModelFor(SisyphosPaths paths, ChairKind chair) =>
+        PairConfig.ReadOr(paths, PairConfig.Default).LaunchModelFor(chair);
+
+    /// <summary>The effort a chair's window opens at, or null for Claude Code's own.</summary>
+    private static string? EffortFor(SisyphosPaths paths, ChairKind chair) =>
+        PairConfig.ReadOr(paths, PairConfig.Default).Effort.For(chair);
 
     private static int? Number(string[] args, string name) =>
         int.TryParse(Argument(args, name)?.Replace("_", string.Empty).Replace(",", string.Empty), out var n) ? n : null;
@@ -2355,7 +2379,15 @@ internal static class Program
                 // start itself.
                 ["SISYPHOS_STOP_FILE"] = new StopSign(paths).File,
             },
-            chair => ChairLaunchPlanner.CommandFor(ModelFor(paths, chair)));
+            chair => ChairLaunchPlanner.CommandFor(ModelFor(paths, chair), EffortFor(paths, chair)));
+
+        // What a window was opened on is what the host believes it runs, so the first mission does not
+        // type a /model or an /effort into a chair that is already there.
+        foreach (var opened in seatings.Where(s => s.Outcome is SeatingOutcome.Opened))
+        {
+            host.SetModel(opened.Chair, ModelFor(paths, opened.Chair));
+            host.SetEffort(opened.Chair, EffortFor(paths, opened.Chair) ?? Effort.Automatic);
+        }
 
         foreach (var seating in seatings)
         {

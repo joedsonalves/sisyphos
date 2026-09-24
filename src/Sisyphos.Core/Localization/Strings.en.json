@@ -126,6 +126,25 @@
   "new.launched": "Starting {0}: the bridge opened in a minimized console, and both chairs appear in a few seconds.",
   "stop.allStopped": "{0} session(s) stopped.",
 
+
+  "models.title": "Model and effort",
+  "models.explain": "It applies from each chair's next turn: the bridge types /model and /effort into its window before the next mission or the next dossier. Nothing is switched in the middle of a turn.",
+  "models.ladder": "By the ladder — {0} reads, {1} audits",
+  "models.newest": "the newest {0}",
+  "models.save": "Save",
+  "models.saved": "Saved. Each chair switches at its next turn.",
+  "models.savedOff": "Saved. It applies when the pair comes up.",
+  "models.unreadable": "This project's pair.json could not be read, and nothing in it is in force: {0}",
+  "effort.default": "Claude Code's default effort",
+  "effort.low": "low — quick and direct",
+  "effort.medium": "medium — balanced",
+  "effort.high": "high — thorough, with tests",
+  "effort.xhigh": "xhigh — extended reasoning",
+  "effort.max": "max — the deepest",
+  "effort.short": "default",
+  "chair.modelLine": "model: {0}  ·  effort: {1}",
+  "chair.ladder": "by the ladder ({0} → {1})",
+
   "watch.free": "Everything here was measured by the tool. None of it cost a token.",
   "language.name": "English"
 }

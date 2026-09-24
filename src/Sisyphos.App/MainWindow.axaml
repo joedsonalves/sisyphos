@@ -164,6 +164,27 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
 
+          <!-- Which model each chair runs on and how hard it thinks. Read by the bridge at every turn,
+               so a choice here lands at the next one — never in the middle of a turn. -->
+          <Border Padding="14" CornerRadius="6" Background="#1C1C1C" BorderBrush="#2E2E2E" BorderThickness="1">
+            <StackPanel Spacing="10">
+              <TextBlock x:Name="ModelsTitle" FontWeight="SemiBold" FontSize="16" />
+              <TextBlock x:Name="ModelsExplain" Opacity="0.6" FontSize="12" TextWrapping="Wrap" />
+              <Grid ColumnDefinitions="120,*,Auto" RowDefinitions="Auto,Auto">
+                <TextBlock Grid.Row="0" Grid.Column="0" x:Name="SupervisorModelLabel" VerticalAlignment="Center" />
+                <ComboBox Grid.Row="0" Grid.Column="1" x:Name="SupervisorModel" HorizontalAlignment="Stretch" Margin="0,0,10,8" />
+                <ComboBox Grid.Row="0" Grid.Column="2" x:Name="SupervisorEffort" Width="280" Margin="0,0,0,8" />
+                <TextBlock Grid.Row="1" Grid.Column="0" x:Name="WorkerModelLabel" VerticalAlignment="Center" />
+                <ComboBox Grid.Row="1" Grid.Column="1" x:Name="WorkerModel" HorizontalAlignment="Stretch" Margin="0,0,10,0" />
+                <ComboBox Grid.Row="1" Grid.Column="2" x:Name="WorkerEffort" Width="280" />
+              </Grid>
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <Button x:Name="SaveModelsButton" Click="OnSaveModels" Padding="16,6" />
+                <TextBlock x:Name="ModelsSays" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="600" Opacity="0.85" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
           <Border x:Name="ParkedBand" Padding="14" CornerRadius="6"
                   Background="#0E2A33" BorderBrush="#1C4E5E" BorderThickness="1" IsVisible="False">
             <StackPanel Spacing="4">

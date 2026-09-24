@@ -64,6 +64,23 @@ public sealed class TriageLadderTests
     }
 
     [Fact]
+    public void The_model_is_the_one_in_force_when_the_turn_is_judged_not_when_the_ladder_was_built()
+    {
+        // The operator picks a model in the window while the bridge is up; the next dossier is judged
+        // on it, with no restart of the process that holds the night.
+        using var space = TestWorkspace.Create();
+        var plan = ModelPlan.Default;
+        var ladder = new TriageLadder(space.Host.Paths, ModelPlan.Default) { Plan = () => plan };
+
+        plan = ModelPlan.Default.PinnedTo("claude-fable-5-1");
+        var decision = ladder.Decide(
+            Turn(space, "wrote it, tests cover it", null, new ChangedFile("src/a.cs", 20, 2), new ChangedFile("tests/ATests.cs", 15, 0)),
+            []);
+
+        Assert.Equal("claude-fable-5-1", decision.Model);
+    }
+
+    [Fact]
     public void A_contradiction_goes_straight_to_the_top()
     {
         // ⚠️ Without discussion. Somebody did not run what they said they ran, and the question is

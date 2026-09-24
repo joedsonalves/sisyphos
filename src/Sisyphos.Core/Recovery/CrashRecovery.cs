@@ -92,6 +92,12 @@ public sealed class CrashRecovery(
         var resumable = ResumableSessionId(chair, session, home);
         var full = resumable is not null && ceiling.Check(chair).Reached;
 
+        // The model and effort in force, read now: a process that just came back believes nothing
+        // about what any window was running.
+        var config = PairConfig.ReadOr(paths, PairConfig.Default);
+        var model = config.LaunchModelFor(chair);
+        var effort = config.Effort.For(chair);
+
         var opened = launcher.Open(
             chair,
             new Dictionary<string, string>
@@ -106,9 +112,7 @@ public sealed class CrashRecovery(
                 // but the one trading.
                 ["SISYPHOS_STOP_FILE"] = new StopSign(paths).File,
             },
-            command: resumable is null || full
-                ? ChairLaunchPlanner.DefaultCommand
-                : $"claude --resume {resumable} --dangerously-skip-permissions");
+            command: ChairLaunchPlanner.CommandFor(model, effort, resume: resumable is null || full ? null : resumable));
 
         if (!opened.Opened)
         {
@@ -117,6 +121,9 @@ public sealed class CrashRecovery(
                 RecoveryOutcome.CouldNotReopen,
                 $"The {chair} chair did not come back: {opened.Says}");
         }
+
+        host.SetModel(chair, model);
+        host.SetEffort(chair, effort ?? Effort.Automatic);
 
         var brought = resumable is not null && !full;
         courier.Send(chair, chair, WhatHappened(chair, session, brought, full), LetterKind.FromTool);

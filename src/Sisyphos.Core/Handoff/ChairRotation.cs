@@ -4,6 +4,7 @@ using Sisyphos.Core.Delegation;
 using Sisyphos.Core.Git;
 using Sisyphos.Core.Launch;
 using Sisyphos.Core.Pair;
+using Sisyphos.Core.Safety;
 using Sisyphos.Core.Triage;
 using Sisyphos.Core.Workspace;
 
@@ -174,12 +175,26 @@ public sealed class ChairRotation(
 
             // 3. The new window opens on the same model the chair was already on: a rotation is not
             //    a reason to change what the operator is paying for.
-            var opened = launcher.Open(chair, new Dictionary<string, string>
-            {
-                ["SISYPHOS_CHAIR"] = chair.ToString().ToLowerInvariant(),
-                ["SISYPHOS_SESSION"] = successor.Id,
-                ["SISYPHOS_ROOT"] = paths.RepositoryRoot,
-            });
+            //
+            //    ⚠️ Until 24/09/2026 that was this comment's claim and not the code's. The successor
+            //    was opened with no command at all — Claude Code's default model, no effort, and no
+            //    SISYPHOS_STOP_FILE — while the host went on believing the chair was on the model the
+            //    ladder last asked for, so no /model was ever sent to put it back. The successor of a
+            //    worker on Opus could run the rest of the night on whatever the operator's default was.
+            var config = PairConfig.ReadOr(paths, PairConfig.Default);
+            var model = host.ChairFor(chair).Model ?? config.LaunchModelFor(chair);
+            var effort = config.Effort.For(chair);
+
+            var opened = launcher.Open(
+                chair,
+                new Dictionary<string, string>
+                {
+                    ["SISYPHOS_CHAIR"] = chair.ToString().ToLowerInvariant(),
+                    ["SISYPHOS_SESSION"] = successor.Id,
+                    ["SISYPHOS_ROOT"] = paths.RepositoryRoot,
+                    ["SISYPHOS_STOP_FILE"] = new StopSign(paths).File,
+                },
+                ChairLaunchPlanner.CommandFor(model, effort));
 
             if (!opened.Opened)
             {
@@ -191,6 +206,10 @@ public sealed class ChairRotation(
                     rotation.RetiringSessionId,
                     successor.Id);
             }
+
+            // What the window was opened on is what the tool now believes it runs.
+            host.SetModel(chair, model);
+            host.SetEffort(chair, effort ?? Effort.Automatic);
 
             // 4. And it reads what its predecessor left, inside the fence, after the charter.
             courier.Send(chair, chair, Briefing(chair, successor, note ?? string.Empty), Mail.LetterKind.FromTool);

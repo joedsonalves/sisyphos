@@ -244,6 +244,15 @@ public sealed class SisyphosHost
         }
     }
 
+    /// <summary>Records which effort a chair was asked to run at.</summary>
+    public void SetEffort(ChairKind kind, string effort)
+    {
+        lock (_gate)
+        {
+            ChairFor(kind).Effort = effort;
+        }
+    }
+
     /// <summary>Forgets a chair's window. The seat stays; only the screen changed.</summary>
     public void DetachWindow(ChairKind kind)
     {

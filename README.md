@@ -123,6 +123,12 @@ and where its work goes. Click one to see its chairs and its charter, and to dec
 own words**, with where the work goes and whether the pair comes back by itself after a reboot. It
 hands all of it to `sisyphos start`, in a console of its own, minimized: that console is the bridge.
 
+**Model and effort**, on the session's page, set per chair: the supervisor **on the ladder** (Sonnet
+reads a dossier, Opus audits) or pinned to one model; the worker's model; and how hard each one thinks
+— `low`, `medium`, `high`, `xhigh`, `max`, or Claude Code's own default. It is saved in `pair.json`,
+and each chair switches at **its next turn**: the bridge types `/model` and `/effort` into its window
+before the next mission or dossier, never in the middle of one.
+
 **STOP EVERYTHING** at the bottom stops every session on the list, not just the one on screen.
 
 ### From the command line
@@ -254,17 +260,18 @@ write the real gate to `.sisyphos/gate.json`:
 > ⚠️ A `gate.json` that does not parse reads as **no steps**, never as the defaults. Falling back to
 > a guessed build would report a pass for a project whose real gate nobody could read.
 
-### 3. Set the ceiling and the models
+### 3. Set the ceiling, the models and the effort
 
 ```powershell
 & $S pair                                                    # what is in force
 & $S pair --ceiling 350000 --model claude-sonnet-5 `
           --audit claude-opus-5 --write                      # write it down
+& $S pair --supervisor-model claude-opus-5-5 --worker-effort max --write
 ```
 
 This writes `.sisyphos/pair.json`. The ceiling is where a chair's context window counts as full and
 the session hands over to a successor; the models say which one pays for which rung of the triage
-ladder, plus the one the worker runs on.
+ladder, plus the one the worker runs on; the effort is Claude Code's `--effort`, per chair.
 
 | Flag | What it sets |
 |---|---|
@@ -272,7 +279,10 @@ ladder, plus the one the worker runs on.
 | `--supervisor-ceiling` / `--worker-ceiling` | one of them |
 | `--model <m>` | every rung and the worker at once |
 | `--worker-model <m>` | the worker only |
+| `--supervisor-model <m>` | every rung of the supervisor's ladder at once — pinned to one model |
 | `--reading` / `--sample` / `--inspection` / `--audit` | one rung of the ladder (T0…T3) |
+| `--effort <level>` | both chairs: `low`, `medium`, `high`, `xhigh`, `max`, or `default` |
+| `--supervisor-effort` / `--worker-effort` | one of them |
 
 Without `--write` it only prints. Defaults are supervisor 150,000 / worker 250,000, with `sonnet` on
 the shallow rungs and `opus` on the deep ones.
@@ -281,7 +291,11 @@ the shallow rungs and `opus` on the deep ones.
 > to the defaults. A typo that reverted your ceiling silently would run the pair on numbers you
 > believe you replaced, and nothing on screen would disagree with you.
 >
-> ⚠️ A running bridge keeps what it read at startup. Restart `serve` to pick up an edit.
+> ⚠️ A level Claude Code does not know is **refused here**, because Claude Code itself does not refuse
+> it: it prints a warning nobody reads in a chair's window and runs on its default.
+>
+> ⚠️ A running bridge reads the **models and the effort at each chair's next turn**. The **ceilings**
+> are read at startup: restart `serve` to pick those up.
 
 ### 4. Write the Charter of Delegation
 

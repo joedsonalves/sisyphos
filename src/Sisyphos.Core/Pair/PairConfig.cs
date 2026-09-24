@@ -37,9 +37,43 @@ public sealed class PairConfigUnreadable(string file, string why)
 /// </remarks>
 /// <param name="Ceilings">Where each chair's window counts as full.</param>
 /// <param name="Models">Which model pays for which rung, and which one the worker runs on.</param>
-public sealed record PairConfig(Ceilings Ceilings, ModelPlan Models)
+/// <param name="Effort">How hard each chair thinks. Null levels are Claude Code's own default.</param>
+public sealed record PairConfig(Ceilings Ceilings, ModelPlan Models, EffortPlan Effort)
 {
-    public static PairConfig Default { get; } = new(Handoff.Ceilings.Default, ModelPlan.Default);
+    /// <summary>A configuration that says nothing about effort, which leaves it to Claude Code.</summary>
+    public PairConfig(Ceilings ceilings, ModelPlan models)
+        : this(ceilings, models, EffortPlan.Default)
+    {
+    }
+
+    public static PairConfig Default { get; } = new(Handoff.Ceilings.Default, ModelPlan.Default, EffortPlan.Default);
+
+    /// <summary>The model a chair's window opens on.</summary>
+    /// <remarks>
+    /// The worker gets its own. The supervisor gets the SHALLOW rung's model, because a supervisor
+    /// starts by reading a dossier, and the ladder moves it up before the deep work if the turn earns
+    /// it — opening on the expensive one would buy audit prices for every cheap read.
+    /// </remarks>
+    public string LaunchModelFor(ChairKind chair) => chair is ChairKind.Worker ? Models.Worker : Models.Reading;
+
+    /// <summary>What is in force now, or <paramref name="fallback"/> when the file cannot be believed.</summary>
+    /// <remarks>
+    /// For the bridge, which reads this at every turn so that a change made in the window takes effect
+    /// at the next one without a restart. A file broken in the middle of a night keeps the last
+    /// configuration that did read — the one the pair is already running on — rather than stopping the
+    /// loop over a typo; <c>serve</c> and <c>pair</c> still refuse it out loud.
+    /// </remarks>
+    public static PairConfig ReadOr(SisyphosPaths paths, PairConfig fallback)
+    {
+        try
+        {
+            return Read(paths);
+        }
+        catch (PairConfigUnreadable)
+        {
+            return fallback;
+        }
+    }
 
     /// <summary>Reads the configuration in force. Absent means the defaults; unreadable throws.</summary>
     /// <exception cref="PairConfigUnreadable">The file is there and does not parse.</exception>
@@ -81,7 +115,13 @@ public sealed record PairConfig(Ceilings Ceilings, ModelPlan Models)
                 Audit: Named(file, "models.audit", shape.Models.Audit, ModelPlan.Default.Audit),
                 Worker: Named(file, "models.worker", shape.Models.Worker, ModelPlan.Default.Worker));
 
-        return new PairConfig(ceilings, models);
+        var effort = shape.Effort is null
+            ? EffortPlan.Default
+            : new EffortPlan(
+                Supervisor: Level(file, "effort.supervisor", shape.Effort.Supervisor),
+                Worker: Level(file, "effort.worker", shape.Effort.Worker));
+
+        return new PairConfig(ceilings, models, effort);
     }
 
     /// <summary>Writes it, so the operator has something to edit rather than something to invent.</summary>
@@ -93,7 +133,8 @@ public sealed record PairConfig(Ceilings Ceilings, ModelPlan Models)
             JsonSerializer.Serialize(
                 new Shape(
                     new CeilingShape(Ceilings.Supervisor, Ceilings.Worker),
-                    new ModelShape(Models.Reading, Models.Sample, Models.Inspection, Models.Audit, Models.Worker)),
+                    new ModelShape(Models.Reading, Models.Sample, Models.Inspection, Models.Audit, Models.Worker),
+                    Effort.Supervisor is null && Effort.Worker is null ? null : new EffortShape(Effort.Supervisor, Effort.Worker)),
                 new JsonSerializerOptions(Options) { WriteIndented = true }));
     }
 
@@ -102,7 +143,8 @@ public sealed record PairConfig(Ceilings Ceilings, ModelPlan Models)
         $"ceiling   supervisor {Ceilings.Supervisor:N0}   worker {Ceilings.Worker:N0}" + Environment.NewLine +
         $"models    worker {Models.Worker}" + Environment.NewLine +
         $"          T0 reading {Models.Reading}   T1 sample {Models.Sample}" + Environment.NewLine +
-        $"          T2 inspection {Models.Inspection}   T3 audit {Models.Audit}";
+        $"          T2 inspection {Models.Inspection}   T3 audit {Models.Audit}" + Environment.NewLine +
+        $"effort    supervisor {Effort.Supervisor ?? "default"}   worker {Effort.Worker ?? "default"}";
 
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -127,9 +169,18 @@ public sealed record PairConfig(Ceilings Ceilings, ModelPlan Models)
         _ => given.Trim(),
     };
 
-    private sealed record Shape(CeilingShape? Ceilings, ModelShape? Models);
+    private static string? Level(string file, string key, string? given) =>
+        Pair.Effort.TryRead(given, out var level)
+            ? level
+            : throw new PairConfigUnreadable(
+                file,
+                $"{key} is \"{given}\", and effort is one of {string.Join(", ", Pair.Effort.Levels)} — or left out for Claude Code's own default");
+
+    private sealed record Shape(CeilingShape? Ceilings, ModelShape? Models, EffortShape? Effort);
 
     private sealed record CeilingShape(int? Supervisor, int? Worker);
 
     private sealed record ModelShape(string? Reading, string? Sample, string? Inspection, string? Audit, string? Worker);
+
+    private sealed record EffortShape(string? Supervisor, string? Worker);
 }

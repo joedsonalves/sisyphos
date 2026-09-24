@@ -43,6 +43,13 @@ public sealed class Chair(ChairKind kind)
     /// </remarks>
     public string? Model { get; internal set; }
 
+    /// <summary>
+    /// The effort this chair was last asked to run at: a level, <c>auto</c> for Claude Code's own, or
+    /// null when this process never asked — after a restart, say.
+    /// </summary>
+    /// <remarks>The same honesty as <see cref="Model"/>: what the tool asked for, not a reading.</remarks>
+    public string? Effort { get; internal set; }
+
     /// <summary>Sessions that have already handed off, oldest first.</summary>
     public IReadOnlyList<Session> Retired => _retired;
 

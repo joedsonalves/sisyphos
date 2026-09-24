@@ -60,4 +60,52 @@ public sealed class ModelSwitch(SisyphosHost host, Courier courier)
                 ? $"Asked the {chair} chair to switch to {model}."
                 : $"Could not reach the {chair} chair's window, so it is still on {seat.Model ?? "whatever it started with"}.");
     }
+
+    /// <summary>Puts a chair on an effort level, if it is not believed to be on it already.</summary>
+    /// <param name="chair">Which chair.</param>
+    /// <param name="effort">A level, or null for Claude Code's own default.</param>
+    /// <remarks>
+    /// Called where <see cref="Ensure"/> is — before a mission reaches the worker, before a dossier
+    /// reaches the supervisor — so a level the operator changes in the window lands at the next turn,
+    /// never in the middle of one.
+    ///
+    /// ⚠️ <b>Nothing is typed for a chair nobody asked about yet when the answer is the default.</b> After
+    /// a restart the tool does not know what a window is running, and a session that was opened
+    /// without <c>--effort</c> is already on the default; typing <c>/effort auto</c> into every window at
+    /// every restart would be noise in a prompt that may be mid-thought. A level is always typed, because
+    /// then the operator asked for something the default is not.
+    /// </remarks>
+    public ModelChange EnsureEffort(ChairKind chair, string? effort)
+    {
+        var seat = host.ChairFor(chair);
+        var wanted = Effort.TryRead(effort, out var level) ? level ?? Effort.Automatic : Effort.Automatic;
+
+        if (string.Equals(seat.Effort, wanted, StringComparison.OrdinalIgnoreCase) ||
+            (seat.Effort is null && wanted == Effort.Automatic))
+        {
+            host.SetEffort(chair, wanted);
+            return new ModelChange(false, wanted, $"The {chair} chair is already at effort {wanted}. Nothing sent.");
+        }
+
+        if (seat.Window is null)
+        {
+            host.SetEffort(chair, wanted);
+            return new ModelChange(false, wanted, $"The {chair} chair has no window yet. Effort {wanted} recorded for when it opens.");
+        }
+
+        // A Command, like /model: a label in front of a slash command makes it a sentence.
+        var delivery = courier.Send(chair, chair, $"/effort {wanted}", LetterKind.Command);
+
+        if (delivery.Delivered)
+        {
+            host.SetEffort(chair, wanted);
+        }
+
+        return new ModelChange(
+            delivery.Delivered,
+            delivery.Delivered ? wanted : seat.Effort ?? "unknown",
+            delivery.Delivered
+                ? $"Asked the {chair} chair to think at effort {wanted}."
+                : $"Could not reach the {chair} chair's window, so its effort is still {seat.Effort ?? "whatever it started with"}.");
+    }
 }

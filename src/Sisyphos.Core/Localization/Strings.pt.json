@@ -126,6 +126,25 @@
   "new.launched": "Iniciando {0}: a ponte abriu num console minimizado, e as duas cadeiras aparecem em alguns segundos.",
   "stop.allStopped": "{0} sessão(ões) paradas.",
 
+
+  "models.title": "Modelo e esforço",
+  "models.explain": "Vale a partir do próximo turno de cada cadeira: a ponte digita /model e /effort na janela dela antes da próxima missão ou do próximo dossiê. Nada é trocado no meio de um turno.",
+  "models.ladder": "Pela escada — {0} lê, {1} audita",
+  "models.newest": "o {0} mais novo",
+  "models.save": "Salvar",
+  "models.saved": "Salvo. Cada cadeira troca no próximo turno dela.",
+  "models.savedOff": "Salvo. Vale quando o par subir.",
+  "models.unreadable": "O pair.json deste projeto não pôde ser lido, e nada nele está valendo: {0}",
+  "effort.default": "Esforço padrão do Claude Code",
+  "effort.low": "low — rápido e direto",
+  "effort.medium": "medium — equilibrado",
+  "effort.high": "high — completo, com testes",
+  "effort.xhigh": "xhigh — raciocínio estendido",
+  "effort.max": "max — o mais fundo",
+  "effort.short": "padrão",
+  "chair.modelLine": "modelo: {0}  ·  esforço: {1}",
+  "chair.ladder": "pela escada ({0} → {1})",
+
   "watch.free": "Tudo aqui foi medido pela ferramenta. Nada disso custou um token.",
   "language.name": "Português"
 }

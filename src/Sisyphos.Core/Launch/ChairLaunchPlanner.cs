@@ -35,13 +35,42 @@ public sealed class ChairLaunchPlanner(SisyphosPaths paths)
     /// plain command rather than a mangled flag -- <c>claude --model ""</c> would refuse to start,
     /// and a chair that never starts is worse than a chair on the wrong model.
     /// </remarks>
-    public static string CommandFor(string? model)
+    /// <param name="model">The model the window opens on. Null leaves it to Claude Code.</param>
+    /// <param name="effort">How hard it thinks. Null, or anything that is not a level, leaves it to Claude Code.</param>
+    /// <param name="resume">A Claude Code session to bring back, with its context, instead of a new one.</param>
+    /// <remarks>
+    /// ⚠️ <b>The one place a chair's command line is built</b>, for the first window, a recovered one
+    /// and a rotation's successor alike. Until 24/09/2026 each of the three built its own, and the
+    /// rotation's built none: a successor opened on Claude Code's default model, without the brake's
+    /// variable, while the tool still believed the chair was on the model the operator chose — so
+    /// nothing ever switched it back.
+    /// </remarks>
+    public static string CommandFor(string? model, string? effort = null, string? resume = null)
     {
-        var kept = new string([.. (model ?? string.Empty)
-            .Where(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.' or '_')]);
+        var command = new StringBuilder("claude");
 
-        return kept.Length == 0 ? DefaultCommand : $"{DefaultCommand} --model {kept}";
+        if (Safe(resume) is { Length: > 0 } session)
+        {
+            command.Append(" --resume ").Append(session);
+        }
+
+        command.Append(" --dangerously-skip-permissions");
+
+        if (Safe(model) is { Length: > 0 } kept)
+        {
+            command.Append(" --model ").Append(kept);
+        }
+
+        if (Effort.TryRead(effort, out var level) && level is not null)
+        {
+            command.Append(" --effort ").Append(level);
+        }
+
+        return command.ToString();
     }
+
+    private static string Safe(string? value) =>
+        new([.. (value ?? string.Empty).Where(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.' or '_')]);
 
     /// <summary>
     /// Where the tool's own executable lives, put on the chair's PATH.
