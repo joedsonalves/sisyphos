@@ -64,6 +64,14 @@ depends on the supervisor happening to feel suspicious.
 
 # Running it
 
+## Open it: `start.bat`
+
+Double-click **`start.bat`** at the root of the repository. It builds both programs — unless
+SISYPHOS is already running, a window or a bridge, whose DLLs a build would trip over — and opens the
+window **elevated**: the one UAC prompt SISYPHOS asks for, because it is the broker (below). Refuse it
+and the window opens anyway, and says what will not work. Nothing is ever killed to make room: a
+running bridge is a pair at work.
+
 ## Build it, and know which of the two binaries you want
 
 ```powershell

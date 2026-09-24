@@ -13,3 +13,9 @@
 *.md text
 *.png binary
 *.ico binary
+
+# Batch files are CRLF whatever the checkout. cmd.exe finds a `goto` label by seeking in the file,
+# and with LF-only lines it can land in the middle of one and jump somewhere else — a start.bat that
+# works until one edit moves a label across its buffer boundary.
+*.bat text eol=crlf
+*.cmd text eol=crlf
