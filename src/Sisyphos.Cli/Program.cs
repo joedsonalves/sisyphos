@@ -594,7 +594,12 @@ internal static class Program
         return 0;
     }
 
-    private static int Serve(SisyphosHost host, SisyphosPaths paths, string[] args, string? firstMission = null)
+    private static int Serve(
+        SisyphosHost host,
+        SisyphosPaths paths,
+        string[] args,
+        IReadOnlyList<ChairKind>? brief = null,
+        string? firstMission = null)
     {
         if (args.Contains("--copy"))
         {
@@ -651,11 +656,20 @@ internal static class Program
         // night. Adopt finds a window that is still there; after a cut there is none, and the old
         // code then did nothing at all — both chairs read as idle with a turn owed and no way to
         // notice. The sweep reopens what is gone and resumes the Claude Code session that was in it.
+        var reopened = new List<ChairKind>();
         foreach (var back in new CrashRecovery(host, launcher, ceiling, courier, paths).Sweep())
         {
             if (back.Outcome is not RecoveryOutcome.NothingToDo)
             {
                 Console.WriteLine($"[recover] {back.Chair}: {back.Says}");
+            }
+
+            // ⚠️ A chair the recovery could not resume is a new Claude Code session that was told
+            // what happened and nothing else — not which chair it sits in, not the charter, not how
+            // to close a turn. It is briefed below, like any chair opened empty.
+            if (back.Outcome is RecoveryOutcome.ReopenedFresh)
+            {
+                reopened.Add(back.Chair);
             }
         }
         var rotation = new ChairRotation(host, ceiling, launcher, courier, engine, new RepoFacts(paths), paths);
@@ -760,9 +774,10 @@ internal static class Program
             Console.WriteLine(quota.Explain(parked));
         }
 
-        if (!string.IsNullOrWhiteSpace(firstMission))
+        var briefing = (brief ?? []).Concat(reopened).Distinct().ToList();
+        if (briefing.Count > 0)
         {
-            BriefBothChairs(host, engine, courier, paths, firstMission);
+            BriefChairs(host, engine, courier, paths, briefing, firstMission);
         }
 
         Console.WriteLine();
@@ -948,6 +963,13 @@ internal static class Program
                     {
                         Console.WriteLine($"[clock] {said}");
                     }
+
+                    // The operator's orders ride the same tick: one small directory read when there is
+                    // nothing, and an order given from the window reaches the supervisor within a second.
+                    foreach (var said in bridge.OrdersDue())
+                    {
+                        Console.WriteLine($"[order] {said}");
+                    }
                 }
                 catch (Exception e) when (e is IOException or InvalidOperationException or ObjectDisposedException)
                 {
@@ -1125,7 +1147,11 @@ internal static class Program
             return new PublicationChoice(PublishMode.Local, false, $"the operator's own sentence says so (\"{said}\")", act);
         }
 
-        if (new PublicationStore(paths).Chosen)
+        // ⚠️ A project a pair has already worked on keeps doing what it did. Nothing was ever chosen
+        // for EMBERWAKE, which pushed every accepted cycle for a night; defaulting it to pull requests
+        // at the next start would have changed where the operator's work goes without the operator
+        // doing anything. The pull request is the default for a project that starts now.
+        if (new PublicationStore(paths).Chosen || paths.PairHasSatHere)
         {
             return null;
         }
@@ -2038,8 +2064,11 @@ internal static class Program
 
               start  --text "<what you want done>"             the whole night, in one command
                      [--root <dir>] [--ask-me]                 --ask-me keeps buttons waiting for you
+                                                               on a project that already has a pair, the
+                                                               words are an order added to its charter
                      [--local | --push | --pr] [--public]      where accepted work goes (default: a PR on
-                                                               a private GitHub repository, when gh is ready)
+                                                               a private GitHub repository, when gh is ready;
+                                                               a project that already had a pair keeps its own)
               publish [--local | --push | --pr] [--public]      shows or changes where accepted work goes
               report [--since 12h]                              the morning: commits, verdicts and their depth,
                                                                 what was asked without you, the clock, the stop
@@ -2246,6 +2275,21 @@ internal static class Program
 
         Console.WriteLine($"project   {paths.RepositoryRoot}");
 
+        // ⚠️ Before the words go anywhere a chair re-reads. What the operator types becomes the
+        // charter's objective, and the charter is in every briefing of every session for the life of
+        // the project — so a key pasted into it would be repeated for ever, against clause I5. The key
+        // goes to a file of its own, and the words carry the path.
+        var aside = Secrets.SetAside(objective, Path.Combine(paths.StateRoot, "secrets"));
+        objective = aside.Text;
+        foreach (var file in aside.Files)
+        {
+            Console.WriteLine($"{"secret",-10}set  put in {file} — the pair reads it from there; it never enters the charter or a briefing");
+        }
+
+        // Continuing a session and starting one are the same command, and this is where they part: a
+        // charter already in force means these words are an order for a pair that has a history.
+        var continuing = new CharterStore(paths).Read().Exists;
+
         foreach (var step in new StandingStart(paths).Prepare(
                      objective,
                      handsOff: !args.Contains("--ask-me"),
@@ -2269,43 +2313,61 @@ internal static class Program
             return 2;
         }
 
+        // ⚠️ An order for a pair that already has a history is added to its charter, never used to
+        // replace it — the objective may have been read and refined over many cycles — and it reaches
+        // the supervisor, whose job is turning orders into missions, through the bridge.
+        if (continuing && !string.IsNullOrWhiteSpace(objective))
+        {
+            var order = new OperatorOrders(paths).Give(objective, OperatorAct.Ran(OperatorAct.TheOrder, "sisyphos start"));
+            Console.WriteLine($"{"order",-10}set   {order.Id} is in the charter's objective now; the supervisor is handed it as soon as its window is up");
+        }
+
         // ⚠️ Before the chairs, never after. A chair that opens while its own model is still being
         // worked out is a chair on the operator's default, and the only fix from there is typing
         // /model into a window that has already started charging for the wrong one.
         Console.WriteLine();
-        foreach (var chair in (ChairKind[])[ChairKind.Worker, ChairKind.Supervisor])
+        var seatings = PairSeating.Seat(
+            host,
+            launcher,
+            chair => new Dictionary<string, string>
+            {
+                ["SISYPHOS_CHAIR"] = chair.ToString().ToLowerInvariant(),
+                ["SISYPHOS_ROOT"] = paths.RepositoryRoot,
+
+                // Where the brake is, for anything a chair starts: a bot checks this file on every
+                // loop and exits when it exists. That is how I3 reaches a process SISYPHOS did not
+                // start itself.
+                ["SISYPHOS_STOP_FILE"] = new StopSign(paths).File,
+            },
+            chair => ChairLaunchPlanner.CommandFor(ModelFor(paths, chair)));
+
+        foreach (var seating in seatings)
         {
-            var seated = launcher.Adopt(chair);
-            if (seated is not null)
+            var word = seating.Outcome switch
             {
-                Console.WriteLine($"{chair,-11}kept  {seated}");
-                continue;
-            }
+                SeatingOutcome.Kept => "kept",
+                SeatingOutcome.LeftToRecovery => "back",
+                SeatingOutcome.Opened => "open",
+                _ => "FAILED",
+            };
 
-            var opened = launcher.Open(
-                chair,
-                new Dictionary<string, string>
-                {
-                    ["SISYPHOS_CHAIR"] = chair.ToString().ToLowerInvariant(),
-                    ["SISYPHOS_ROOT"] = paths.RepositoryRoot,
-
-                    // Where the brake is, for anything a chair starts: a bot checks this file on every
-                    // loop and exits when it exists. That is how I3 reaches a process SISYPHOS did not
-                    // start itself.
-                    ["SISYPHOS_STOP_FILE"] = new StopSign(paths).File,
-                },
-                ChairLaunchPlanner.CommandFor(ModelFor(paths, chair)));
-
-            if (opened.Outcome is not LaunchOutcome.Opened)
-            {
-                Console.Error.WriteLine($"{chair,-11}FAILED  {opened.Says}");
-                return 4;
-            }
-
-            Console.WriteLine($"{chair,-11}open  {opened.Window}");
+            (seating.Outcome is SeatingOutcome.Failed ? Console.Error : Console.Out)
+                .WriteLine($"{seating.Chair,-11}{word}  {seating.Says}");
         }
 
-        return Serve(host, paths, args, firstMission: objective);
+        if (seatings.Any(s => s.Outcome is SeatingOutcome.Failed))
+        {
+            return 4;
+        }
+
+        // Only a chair opened here, empty, needs to be told who it is. One that was kept is mid-work,
+        // and one left to the recovery is told what happened by the recovery itself.
+        return Serve(
+            host,
+            paths,
+            args,
+            brief: [.. seatings.Where(s => s.Outcome is SeatingOutcome.Opened).Select(s => s.Chair)],
+            firstMission: continuing ? null : objective);
     }
 
     /// <summary>
@@ -2326,14 +2388,15 @@ internal static class Program
     /// out. The timeout is not a guess about Claude Code's start-up so much as the point past which
     /// waiting longer stops being cheaper than trying.
     /// </remarks>
-    private static void BriefBothChairs(
+    private static void BriefChairs(
         SisyphosHost host,
         PairEngine engine,
         Courier courier,
         SisyphosPaths paths,
-        string mission)
+        IReadOnlyList<ChairKind> chairs,
+        string? mission)
     {
-        var seated = new[] { ChairKind.Supervisor, ChairKind.Worker }
+        var seated = chairs
             .Where(chair => host.Resume(chair) is not null)
             .ToList();
 
@@ -2349,22 +2412,31 @@ internal static class Program
 
         foreach (var chair in seated)
         {
-            if (chair is ChairKind.Worker && host.ChairFor(chair).OpenTurn is { } already)
-            {
-                Console.WriteLine($"[brief] {already.Id} is already open; the worker was not briefed again.");
-                continue;
-            }
-
             var text = ChairBriefing.For(host, engine, repo, paths, chair);
 
             // ⚠️ The worker's mission rides in the SAME letter as its briefing, rather than
             // following it. Two letters is two pastes and two Enters into a prompt that may still be
             // digesting the first, which is the shape of the swallowed-Enter failure this courier
             // already had once. One letter arrives or does not.
-            if (chair is ChairKind.Worker && mission.Length > 0)
+            if (chair is ChairKind.Worker)
             {
-                host.OpenTurn(chair, repo.Head());
-                text += Environment.NewLine + "=== YOUR FIRST MISSION ===" + Environment.NewLine + mission;
+                if (host.ChairFor(chair).OpenTurn is { } already)
+                {
+                    // A session new to this chair, with a turn that was already in flight when the last
+                    // one went: it is told who it is, and that the turn is its to finish.
+                    text += Environment.NewLine + "=== YOUR TURN ===" + Environment.NewLine +
+                            $"Turn {already.Id} was open when the session before you went, and it is yours now. " +
+                            "Re-read the disk before trusting anything about it, then carry it on and close it with `sisyphos turn`.";
+                }
+                else
+                {
+                    // ⚠️ Never briefed without something to do. A worker told who it is and nothing
+                    // else waits for a mission, and so does the supervisor, for a dossier: a pair that
+                    // came back, looked healthy, and stood still until morning.
+                    host.OpenTurn(chair, repo.Head());
+                    text += Environment.NewLine + "=== YOUR FIRST MISSION ===" + Environment.NewLine +
+                            (string.IsNullOrWhiteSpace(mission) ? CarryOn : mission);
+                }
             }
 
             var sent = courier.Send(chair, chair, text, LetterKind.FromTool);
@@ -2375,6 +2447,11 @@ internal static class Program
                   "Look at that window: if the text is sitting in the prompt box unsent, press Enter once.");
         }
     }
+
+    /// <summary>The worker's mission when it has to start and the operator said nothing new.</summary>
+    private const string CarryOn =
+        "No new words from the operator this time. Carry on with the objective in the charter: take the next " +
+        "item in the order of work, and close the turn with `sisyphos turn` when there is something to judge.";
 
     /// <summary>
     /// Waits for the sessions to exist before anything is said to them.

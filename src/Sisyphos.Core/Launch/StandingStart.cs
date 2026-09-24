@@ -91,6 +91,7 @@ public sealed class StandingStart(SisyphosPaths paths, FolderTrust? trust = null
         // passing -- so it worked on a folder nobody had pointed at before, and threw on an ALREADY
         // TRUSTED one, where granting does nothing. That is backwards: the second case is every
         // restart, and the first happens once.
+        var resuming = paths.PairHasSatHere;
         paths.EnsureCreated();
 
         // ⚠️ Publication before the repository, because the repository step needs to know whether a
@@ -98,7 +99,16 @@ public sealed class StandingStart(SisyphosPaths paths, FolderTrust? trust = null
         // never, whatever else is true.
         var steps = new List<StartStep> { Publish(publication) };
 
-        foreach (var step in new RepoBootstrap(paths, github).Ensure(new PublicationStore(paths).Read()))
+        // ⚠️ A project a pair has already worked on gets a repository on GitHub only when the operator
+        // chose where its work goes — now, or at some start before. Without this, continuing a session
+        // that never chose and never had a remote would create one: nothing was ever chosen reads as
+        // "push, as always", and push with no remote and a signed-in gh reads as "create it". A project
+        // that ran for nights without leaving the machine would leave it because the operator clicked
+        // Continue. Publishing cannot be undone; the operator says it with --push or --pr.
+        var store = new PublicationStore(paths);
+        var world = resuming && publication is null && !store.Chosen ? null : github;
+
+        foreach (var step in new RepoBootstrap(paths, world).Ensure(store.Read()))
         {
             steps.Add(new StartStep(step.Name, step.Done, step.Says));
         }

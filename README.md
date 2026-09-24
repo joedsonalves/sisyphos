@@ -147,6 +147,23 @@ and — unless you said otherwise — creates a **private** GitHub repository fo
 folder, seeds the Charter, opens both chairs and starts the night. The steps below are what it does,
 one by one, for when you want to do them by hand.
 
+### Starting it again
+
+`start` on a project that already has a pair **continues it**:
+
+- a chair whose window is still on screen is kept exactly as it is;
+- a chair whose window is gone is brought back by the recovery with **the same Claude Code session**,
+  resumed with the context it had — never replaced by a new one sitting on top of it;
+- words given to `start` there are **an order, not a new objective**: they are added to the charter's
+  objective, in your words, for every session to come, and the bridge hands them to the supervisor as
+  soon as its window is up;
+- where the work goes stays what it was. A project that already had a pair is never switched to pull
+  requests, or given a GitHub repository, by a restart — only by `--push`, `--pr` or `publish`.
+
+A key pasted into those words is taken out before they reach the charter: it goes to
+`.sisyphos\secrets\secret-N.txt`, and the words carry the path (clause I5). Pointing at where the key
+already is — a file, a line of `.env` — is better still.
+
 ### Where the work goes: local, push, or pull request
 
 Every accepted cycle is committed. Where it goes after that is **yours to choose, never the pair's**
@@ -154,7 +171,7 @@ Every accepted cycle is committed. Where it goes after that is **yours to choose
 
 | Mode | What happens to an accepted cycle |
 |---|---|
-| `--pr` | pushed to its own branch, opened as a pull request with the commit's title and body, and **merged by the tool**. The default when `gh` is signed in |
+| `--pr` | pushed to its own branch, opened as a pull request with the commit's title and body, and **merged by the tool**. The default for a **new** project when `gh` is signed in |
 | `--push` | pushed straight to the branch in use |
 | `--local` | committed here, and nothing leaves the machine — no remote, no push, no repository |
 

@@ -182,6 +182,25 @@ public sealed class CrashRecoveryTests
     }
 
     [Fact]
+    public void A_chair_brought_back_carries_the_brake_like_one_opened_by_start()
+    {
+        // ⚠️ Until 24/09/2026 the recovery opened chairs without SISYPHOS_STOP_FILE, so a bot a
+        // recovered chair started had no stop to watch: the operator's STOP reached every process
+        // but the one trading.
+        using var space = TestWorkspace.Create();
+        var rig = Build(space);
+        rig.Host.Seat(ChairKind.Worker);
+        Transcript(rig, ChairKind.Worker, 1000);
+
+        rig.Recovery.Recover(ChairKind.Worker, rig.Home);
+
+        Assert.Contains(
+            $"set \"SISYPHOS_STOP_FILE={new Sisyphos.Core.Safety.StopSign(space.Host.Paths).File}\"",
+            Assert.Single(rig.Windows.Launched).Script,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_session_at_its_ceiling_is_not_dragged_back_into_the_chair()
     {
         // Reloading a nearly-full window costs the reload and then costs the rotation minutes

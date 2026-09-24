@@ -136,7 +136,7 @@ public sealed record Charter(
         text.AppendLine("only checkable against the original.");
         text.AppendLine();
 
-        Section(text, ObjectiveHeading, null, [Objective]);
+        Section(text, ObjectiveHeading, null, [Unheaded(Objective)]);
         Section(text, DoneHeading, null, [DoneForACycle]);
         Section(text, AuthorizationsHeading, null, StandingAuthorizations, bullets: true);
         Section(text, ProhibitionsHeading, null, Prohibitions, bullets: true);
@@ -175,6 +175,21 @@ public sealed record Charter(
             Bullets(sections, OrderHeading),
             Text(sections, AmendmentHeading));
     }
+
+    /// <summary>The operator's words, with every line that would read as a heading escaped.</summary>
+    /// <remarks>
+    /// ⚠️ A charter is cut into sections at every line that starts with <c>## </c>, and the objective
+    /// is the operator's own text — typed into a box now, and often pasted from a document that has
+    /// headings of its own. Left alone, an order with <c>## Requisitos</c> in the middle ended the
+    /// objective there: everything after it became a section nobody reads, and the pair would have
+    /// worked on the first half of what was asked while the file looked complete to anyone opening
+    /// it. A markdown backslash keeps every word, reads the same to a person, and is not a heading to
+    /// the parser. It is idempotent, so a charter rendered twice is escaped once.
+    /// </remarks>
+    public static string Unheaded(string words) =>
+        string.Join(
+            Environment.NewLine,
+            words.ReplaceLineEndings("\n").Split('\n').Select(line => line.StartsWith('#') ? "\\" + line : line));
 
     /// <summary>The immutable block exactly as it appears in a rendered charter.</summary>
     public static string ImmutableBlockOf(string markdown) =>

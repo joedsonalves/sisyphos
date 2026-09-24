@@ -78,6 +78,15 @@ public sealed class SisyphosPaths
     public string LauncherFile(string sessionId) =>
         Path.Combine(LaunchDirectory, sessionId + ".cmd");
 
+    /// <summary>Whether a pair has ever sat here: some chair has a record on disk.</summary>
+    /// <remarks>
+    /// What separates a project SISYPHOS is resuming from one it is starting, and the defaults that
+    /// are right for a new one are not always right for an old one — a project that has been pushing
+    /// for weeks must not start opening pull requests because a restart found no choice written down.
+    /// </remarks>
+    public bool PairHasSatHere =>
+        Directory.Exists(ChairsDirectory) && Directory.EnumerateFiles(ChairsDirectory, "*.json").Any();
+
     public void EnsureCreated()
     {
         Directory.CreateDirectory(ChairsDirectory);

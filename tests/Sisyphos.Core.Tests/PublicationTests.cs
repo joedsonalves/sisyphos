@@ -451,6 +451,41 @@ public sealed class PublicationTests
         Assert.Contains(steps, s => s.Name == "git" && s.Done);
     }
 
+    [Fact]
+    public void Continuing_a_project_that_never_chose_does_not_create_a_repository_for_it()
+    {
+        // ⚠️ Unchosen reads as "push, as always", and push with no remote and gh signed in reads as
+        // "create one". A project that had run for nights without a remote would have been published
+        // because the operator clicked Continue.
+        var paths = Fresh();
+        var home = Path.Combine(paths.RepositoryRoot, "..", "fake-home");
+        Directory.CreateDirectory(home);
+        new SisyphosHost(paths, memory: new FileChairMemory(paths)).Seat(ChairKind.Worker);
+        var github = new FakeGitHub();
+
+        var steps = new StandingStart(paths, new FolderTrust(home)).Prepare("carry on", github: github);
+
+        Assert.Empty(github.Calls);
+        Assert.Contains(steps, s => s.Name == "remote" && !s.Done);
+    }
+
+    [Fact]
+    public void Continuing_a_project_the_operator_now_says_to_push_creates_its_repository()
+    {
+        var paths = Fresh();
+        var home = Path.Combine(paths.RepositoryRoot, "..", "fake-home");
+        Directory.CreateDirectory(home);
+        new SisyphosHost(paths, memory: new FileChairMemory(paths)).Seat(ChairKind.Worker);
+        var github = new FakeGitHub();
+
+        new StandingStart(paths, new FolderTrust(home)).Prepare(
+            "carry on",
+            publication: new PublicationChoice(PublishMode.Push, false, "the operator passed --push", OperatorAct.Ran(OperatorAct.ThePublication, "sisyphos start")),
+            github: github);
+
+        Assert.Equal(["create habit-tracker private"], github.Calls);
+    }
+
     // ---- I2, as the operator rewrote it -----------------------------------------------------------------
 
     [Fact]

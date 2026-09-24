@@ -63,6 +63,9 @@ public sealed record OperatorAct
     /// <summary>What an act that chooses where a project's work goes is about.</summary>
     public const string ThePublication = "publication";
 
+    /// <summary>What an act that gives a pair already at work a new order is about.</summary>
+    public const string TheOrder = "order";
+
     /// <summary>
     /// The operator ran a command of their own at a terminal — <c>sisyphos start</c>, <c>sisyphos publish</c>.
     /// </summary>

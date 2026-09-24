@@ -22,6 +22,24 @@ public sealed class CharterTests
     private static CharterStore Store(TestWorkspace space) => new(space.Host.Paths);
 
     [Fact]
+    public void A_heading_in_the_operators_words_does_not_cut_the_objective_short()
+    {
+        // ⚠️ The objective is whatever the operator typed or pasted into the window, and the charter
+        // is cut into sections at every line that starts with "## ". Unescaped, the words after such a
+        // line become a section nobody reads — shown here with the raw text, before the fix is asked.
+        const string Words = "Crie o app.\n## Requisitos\n- modo escuro\n- exportar CSV";
+        var raw = Charter.Seed(Words).Render().Replace(Charter.Unheaded(Words), Words, StringComparison.Ordinal);
+
+        Assert.Equal("Crie o app.", Charter.Parse(raw).Objective);
+
+        var kept = Charter.Parse(Charter.Seed(Words).Render());
+
+        Assert.Contains("- exportar CSV", kept.Objective, StringComparison.Ordinal);
+        Assert.Equal(Charter.Seed(Words).DoneForACycle, kept.DoneForACycle);
+        Assert.Equal(Charter.Unheaded(kept.Objective), kept.Objective);
+    }
+
+    [Fact]
     public void A_charter_survives_being_written_and_read_back()
     {
         using var space = TestWorkspace.Create();

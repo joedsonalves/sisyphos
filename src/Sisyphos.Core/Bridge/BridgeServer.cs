@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 
 using Sisyphos.Core.Buttons;
+using Sisyphos.Core.Delegation;
 using Sisyphos.Core.Git;
 using Sisyphos.Core.Handoff;
 using Sisyphos.Core.Interviewing;
@@ -1246,6 +1247,62 @@ public sealed class BridgeServer : IAsyncDisposable
 
                     said.Add($"{wake.Chair}: {e.Message} — the call will be tried again");
                 }
+            }
+
+            return said;
+        }
+        finally
+        {
+            _oneAtATime.Release();
+        }
+    }
+
+    /// <summary>
+    /// Hands the supervisor what the operator said while the pair was already at work.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ <b>Through this bridge's courier, and no other.</b> The operator's window could type it
+    /// itself — it has the same hands — and two couriers on one machine share one clipboard: each
+    /// pastes what the other just copied. So the window writes the order down, and the one process
+    /// that already types into the chairs is the one that delivers it.
+    ///
+    /// Stopped or parked, it waits like everything else, and goes when the pair moves again. With no
+    /// supervisor window on screen it waits too — it is already in the charter, so the worst a wait
+    /// costs is the order arriving at the next session instead of this one.
+    /// </remarks>
+    public IReadOnlyList<string> OrdersDue()
+    {
+        if (Halted() is not null || _quota.Current() is not null)
+        {
+            return [];
+        }
+
+        var orders = new OperatorOrders(_host.Paths);
+        var pending = orders.Pending();
+
+        if (pending.Count == 0 || _courier is null || _host.ChairFor(ChairKind.Supervisor).Window is null)
+        {
+            return [];
+        }
+
+        if (!_oneAtATime.Wait(TimeSpan.FromMilliseconds(250)))
+        {
+            return [];
+        }
+
+        try
+        {
+            var said = new List<string>();
+
+            foreach (var order in pending)
+            {
+                var sent = _courier.Send(ChairKind.Supervisor, ChairKind.Supervisor, OperatorOrders.Letter(order), LetterKind.FromTool).Delivered;
+
+                // Marked whether or not the transcript confirmed it: an order that WAS typed and not yet
+                // confirmed is not typed again, for the same reason a held mission is not — two copies
+                // of an order read as two orders.
+                orders.Delivered(order.Id);
+                said.Add($"supervisor: the operator's order {order.Id} " + (sent ? "delivered" : "typed, not yet confirmed"));
             }
 
             return said;

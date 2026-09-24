@@ -3,6 +3,7 @@ using Sisyphos.Core.Handoff;
 using Sisyphos.Core.Launch;
 using Sisyphos.Core.Mail;
 using Sisyphos.Core.Pair;
+using Sisyphos.Core.Safety;
 using Sisyphos.Core.Workspace;
 
 namespace Sisyphos.Core.Recovery;
@@ -98,6 +99,12 @@ public sealed class CrashRecovery(
                 ["SISYPHOS_CHAIR"] = chair.ToString().ToLowerInvariant(),
                 ["SISYPHOS_SESSION"] = session.Id,
                 ["SISYPHOS_ROOT"] = paths.RepositoryRoot,
+
+                // ⚠️ The same brake a chair opened by `start` carries. Until 24/09/2026 a chair brought
+                // back from a power cut opened without it, and a bot it started afterwards had no
+                // SISYPHOS_STOP_FILE to watch: the operator's STOP would have reached every process
+                // but the one trading.
+                ["SISYPHOS_STOP_FILE"] = new StopSign(paths).File,
             },
             command: resumable is null || full
                 ? ChairLaunchPlanner.DefaultCommand

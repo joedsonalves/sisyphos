@@ -124,6 +124,59 @@ public sealed class CharterStore(SisyphosPaths paths)
     }
 
     /// <summary>
+    /// Adds a paragraph at the end of the objective, touching nothing else in the file.
+    /// </summary>
+    /// <remarks>
+    /// ⚠️ <b>In place, line by line, never by re-rendering</b> — the same rule <see cref="Read"/>
+    /// follows, for the same reason: a supervisor may have added a section of its own, and a parse and
+    /// render round trip would drop it without a word. The file as it was is kept in the history
+    /// first, raw, so what was there before the operator spoke can always be read back.
+    ///
+    /// Called with the operator's words only; <see cref="OperatorOrders"/> is the one caller, and it
+    /// takes the operator's act.
+    /// </remarks>
+    /// <returns>False when there is no charter to add to.</returns>
+    internal bool AddToObjective(string paragraph)
+    {
+        if (!File.Exists(paths.CharterFile))
+        {
+            return false;
+        }
+
+        var markdown = File.ReadAllText(paths.CharterFile);
+        var newline = markdown.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var lines = markdown.ReplaceLineEndings("\n").Split('\n').ToList();
+        var added = Charter.Unheaded(paragraph).ReplaceLineEndings("\n").Split('\n');
+
+        var heading = lines.FindIndex(l =>
+            l.StartsWith("## ", StringComparison.Ordinal) &&
+            string.Equals(l[3..].Trim(), Charter.ObjectiveHeading, StringComparison.OrdinalIgnoreCase));
+
+        if (heading < 0)
+        {
+            // A charter somebody edited by hand until it lost its objective. The words still go in,
+            // as the objective, rather than being refused over a heading.
+            lines.AddRange(["", $"## {Charter.ObjectiveHeading}", "", .. added, ""]);
+        }
+        else
+        {
+            var next = lines.FindIndex(heading + 1, l => l.StartsWith("## ", StringComparison.Ordinal));
+            var at = next < 0 ? lines.Count : next;
+
+            while (at > heading + 1 && string.IsNullOrWhiteSpace(lines[at - 1]))
+            {
+                at--;
+            }
+
+            lines.InsertRange(at, ["", .. added]);
+        }
+
+        KeepRaw(markdown);
+        File.WriteAllText(paths.CharterFile, string.Join(newline, lines), new UTF8Encoding(false));
+        return true;
+    }
+
+    /// <summary>
     /// Applies an amendment, or says exactly why it will not.
     /// </summary>
     /// <remarks>
@@ -189,11 +242,23 @@ public sealed class CharterStore(SisyphosPaths paths)
 
     private string HistoryDirectory => Path.Combine(paths.StateRoot, "charter-history");
 
-    private string Keep(Charter previous)
+    private string Keep(Charter previous) => KeepRaw(previous.Render());
+
+    private string KeepRaw(string markdown)
     {
         Directory.CreateDirectory(HistoryDirectory);
-        var file = Path.Combine(HistoryDirectory, $"charter-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}.md");
-        File.WriteAllText(file, previous.Render(), new UTF8Encoding(false));
+        var stamp = $"charter-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}";
+        var file = Path.Combine(HistoryDirectory, stamp + ".md");
+
+        // Two changes in the same millisecond are two charters, and the second must not bury the
+        // first — the history is only worth anything if nothing in it was overwritten. An underscore,
+        // because it sorts after the dot: History() reads these in name order, newest last.
+        for (var n = 2; File.Exists(file); n++)
+        {
+            file = Path.Combine(HistoryDirectory, $"{stamp}_{n}.md");
+        }
+
+        File.WriteAllText(file, markdown, new UTF8Encoding(false));
         return file;
     }
 
