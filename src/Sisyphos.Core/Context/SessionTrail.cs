@@ -47,6 +47,18 @@ public sealed class SessionTrail(SisyphosPaths paths, TimeProvider? clock = null
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
+    /// <summary>One reader or writer of the two files at a time, across every trail in the process.</summary>
+    /// <remarks>
+    /// ⚠️ <b>Measured 24/09/2026, in a live run:</b> the bridge's rotation timer and its sweep both
+    /// read and rewrite <c>transcripts.json</c>, each on its own thread, and one of them lost —
+    /// "the process cannot access the file because it is being used by another process". Caught and
+    /// logged, so it looked like noise; what it cost was that tick's rotation step, and on a full chair
+    /// that is the rotation that was due. A read-modify-write can also lose the other thread's tie
+    /// without any error at all. Static, because each <c>CeilingWatch</c> builds its own trail and
+    /// the bridge has more than one.
+    /// </remarks>
+    private static readonly Lock Files = new();
+
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     private string File => Path.Combine(paths.StateRoot, "transcripts.json");
@@ -77,6 +89,14 @@ public sealed class SessionTrail(SisyphosPaths paths, TimeProvider? clock = null
     /// <returns>What was learned, or null when nothing new has appeared yet.</returns>
     /// </remarks>
     public Trail? Learn(ChairKind chair, Session session, string? home = null)
+    {
+        lock (Files)
+        {
+            return LearnAlone(chair, session, home);
+        }
+    }
+
+    private Trail? LearnAlone(ChairKind chair, Session session, string? home)
     {
         var taken = Read()
             .Where(pair => pair.Key != chair.ToString())
@@ -143,6 +163,14 @@ public sealed class SessionTrail(SisyphosPaths paths, TimeProvider? clock = null
     /// </remarks>
     public void LearnPair(IReadOnlyList<(ChairKind Chair, Session Session)> seats, string? home = null)
     {
+        lock (Files)
+        {
+            LearnPairAlone(seats, home);
+        }
+    }
+
+    private void LearnPairAlone(IReadOnlyList<(ChairKind Chair, Session Session)> seats, string? home)
+    {
         if (seats.Count == 0)
         {
             return;
@@ -181,9 +209,13 @@ public sealed class SessionTrail(SisyphosPaths paths, TimeProvider? clock = null
     /// </remarks>
     public string? TranscriptFor(ChairKind chair, string sessionId)
     {
-        if (!Read().TryGetValue(chair.ToString(), out var trail))
+        Trail? trail;
+        lock (Files)
         {
-            return null;
+            if (!Read().TryGetValue(chair.ToString(), out trail))
+            {
+                return null;
+            }
         }
 
         return string.Equals(trail.SessionId, sessionId, StringComparison.Ordinal) && System.IO.File.Exists(trail.Transcript)
@@ -235,10 +267,13 @@ public sealed class SessionTrail(SisyphosPaths paths, TimeProvider? clock = null
     /// <summary>Forgets a chair's tie. Called when its session ends.</summary>
     public void Forget(ChairKind chair)
     {
-        var all = Read();
-        if (all.Remove(chair.ToString()))
+        lock (Files)
         {
-            Save(all);
+            var all = Read();
+            if (all.Remove(chair.ToString()))
+            {
+                Save(all);
+            }
         }
     }
 
