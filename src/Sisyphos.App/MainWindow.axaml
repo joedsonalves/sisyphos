@@ -18,7 +18,7 @@
          than a modal: a modal would be dismissed on reflex, and this one has to be read. -->
     <Border Grid.Row="1" x:Name="ElevationBand"
             Margin="0,14,0,0" Padding="14" CornerRadius="6"
-            Background="#3A2A00" BorderBrush="#7A5A00" BorderThickness="1"
+            Background="{DynamicResource WarningBackground}" BorderBrush="{DynamicResource WarningBorder}" BorderThickness="1"
             IsVisible="False">
       <StackPanel Spacing="8">
         <TextBlock x:Name="ElevationTitle" FontWeight="SemiBold" />
@@ -36,7 +36,7 @@
            there: continue, or delete. Nothing about which project the window is looking at is decided
            by the folder it happened to be started from any more. -->
       <Border Grid.Column="0" Margin="0,0,16,0" Padding="10" CornerRadius="6"
-              Background="#161616" BorderBrush="#2A2A2A" BorderThickness="1">
+              Background="{DynamicResource SidebarBackground}" BorderBrush="{DynamicResource SidebarBorder}" BorderThickness="1">
         <Grid RowDefinitions="Auto,*,Auto">
           <TextBlock Grid.Row="0" x:Name="SessionsTitle" FontWeight="SemiBold" FontSize="16" Margin="4,0,0,8" />
           <ListBox Grid.Row="1" x:Name="SessionList" SelectionChanged="OnSessionPicked" Background="Transparent">
@@ -71,7 +71,7 @@
           <TextBlock x:Name="PromptLabel" FontWeight="SemiBold" Margin="0,6,0,0" />
           <TextBox x:Name="PromptBox" AcceptsReturn="True" TextWrapping="Wrap"
                    MinHeight="220" MaxHeight="460" TextChanged="OnPromptTyped" />
-          <TextBlock x:Name="PromptSecret" Foreground="#E0B040" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
+          <TextBlock x:Name="PromptSecret" Foreground="{DynamicResource SecretForeground}" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
 
           <TextBlock x:Name="PublicationLabel" FontWeight="SemiBold" Margin="0,6,0,0" />
           <WrapPanel>
@@ -82,7 +82,7 @@
 
           <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,8,0,0">
             <Button x:Name="StartButton" Click="OnStartSession" Padding="20,8"
-                    Background="#1F5E3A" Foreground="White" FontWeight="SemiBold" />
+                    Background="{DynamicResource GoButton}" Foreground="White" FontWeight="SemiBold" />
             <TextBlock x:Name="NewSays" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="560" Opacity="0.85" />
           </StackPanel>
         </StackPanel>
@@ -101,7 +101,7 @@
             <TextBlock x:Name="SessionTurn" Opacity="0.6" FontSize="12" TextWrapping="Wrap" />
           </StackPanel>
 
-          <Border Padding="14" CornerRadius="6" Background="#1C1C1C" BorderBrush="#2E2E2E" BorderThickness="1">
+          <Border Padding="14" CornerRadius="6" Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1">
             <StackPanel Spacing="6">
               <TextBlock x:Name="ObjectiveTitle" FontWeight="SemiBold" />
               <TextBlock x:Name="ObjectiveText" TextWrapping="Wrap" Opacity="0.8" MaxLines="8" TextTrimming="CharacterEllipsis" />
@@ -110,10 +110,10 @@
 
           <StackPanel Spacing="8">
             <TextBox x:Name="OrderBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90" MaxHeight="320" TextChanged="OnOrderTyped" />
-            <TextBlock x:Name="OrderSecret" Foreground="#E0B040" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
+            <TextBlock x:Name="OrderSecret" Foreground="{DynamicResource SecretForeground}" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
             <StackPanel Orientation="Horizontal" Spacing="10">
               <Button x:Name="ContinueButton" Click="OnContinue" Padding="20,8"
-                      Background="#1F5E3A" Foreground="White" FontWeight="SemiBold" />
+                      Background="{DynamicResource GoButton}" Foreground="White" FontWeight="SemiBold" />
               <Button x:Name="DeleteButton" Click="OnDelete" Padding="14,8" />
               <TextBlock x:Name="SessionSays" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="560" Opacity="0.85" />
             </StackPanel>
@@ -122,12 +122,12 @@
           <!-- Two clicks, and the second is on a band that says exactly what goes and what stays.
                Deleting is the one act here that takes something away from the operator. -->
           <Border x:Name="DeleteBand" Padding="14" CornerRadius="6"
-                  Background="#3A0E0E" BorderBrush="#8A1C1C" BorderThickness="1" IsVisible="False">
+                  Background="{DynamicResource DangerBackground}" BorderBrush="{DynamicResource DangerBorder}" BorderThickness="1" IsVisible="False">
             <StackPanel Spacing="8">
               <TextBlock x:Name="DeleteTitle" FontWeight="SemiBold" FontSize="16" />
               <TextBlock x:Name="DeleteExplain" TextWrapping="Wrap" Opacity="0.85" />
               <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button x:Name="DeleteYes" Click="OnDeleteConfirmed" Background="#8A1C1C" Foreground="White" FontWeight="SemiBold" />
+                <Button x:Name="DeleteYes" Click="OnDeleteConfirmed" Background="{DynamicResource DangerButton}" Foreground="White" FontWeight="SemiBold" />
                 <Button x:Name="DeleteNo" Click="OnDeleteCancelled" />
               </StackPanel>
             </StackPanel>
@@ -137,7 +137,7 @@
                nothing else on this screen moves by itself. Its button is the only way back from here
                that is not typed. -->
           <Border x:Name="StopBand" Padding="14" CornerRadius="6"
-                  Background="#3A0E0E" BorderBrush="#8A1C1C" BorderThickness="1" IsVisible="False">
+                  Background="{DynamicResource DangerBackground}" BorderBrush="{DynamicResource DangerBorder}" BorderThickness="1" IsVisible="False">
             <StackPanel Spacing="8">
               <TextBlock x:Name="StopTitle" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap" />
               <TextBlock x:Name="StopWhy" TextWrapping="Wrap" Opacity="0.85" />
@@ -152,7 +152,7 @@
                    here fails at build time against a pseudo-type rather than silently at run time. -->
               <DataTemplate x:DataType="app:ChairRow">
                 <Border Padding="14" CornerRadius="6" Margin="0,0,0,8"
-                        Background="#1C1C1C" BorderBrush="#2E2E2E" BorderThickness="1">
+                        Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1">
                   <StackPanel Spacing="4">
                     <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" FontSize="16" />
                     <TextBlock Text="{Binding State}" Opacity="0.85" />
@@ -166,7 +166,7 @@
 
           <!-- Which model each chair runs on and how hard it thinks. Read by the bridge at every turn,
                so a choice here lands at the next one — never in the middle of a turn. -->
-          <Border Padding="14" CornerRadius="6" Background="#1C1C1C" BorderBrush="#2E2E2E" BorderThickness="1">
+          <Border Padding="14" CornerRadius="6" Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1">
             <StackPanel Spacing="10">
               <TextBlock x:Name="ModelsTitle" FontWeight="SemiBold" FontSize="16" />
               <TextBlock x:Name="ModelsExplain" Opacity="0.6" FontSize="12" TextWrapping="Wrap" />
@@ -186,7 +186,7 @@
           </Border>
 
           <Border x:Name="ParkedBand" Padding="14" CornerRadius="6"
-                  Background="#0E2A33" BorderBrush="#1C4E5E" BorderThickness="1" IsVisible="False">
+                  Background="{DynamicResource CalmBackground}" BorderBrush="{DynamicResource CalmBorder}" BorderThickness="1" IsVisible="False">
             <StackPanel Spacing="4">
               <TextBlock x:Name="ParkedTitle" FontWeight="SemiBold" />
               <TextBlock x:Name="ParkedExplain" TextWrapping="Wrap" Opacity="0.85" />
@@ -194,7 +194,7 @@
           </Border>
 
           <Border x:Name="UnpushedBand" Padding="14" CornerRadius="6"
-                  Background="#331414" BorderBrush="#5E1C1C" BorderThickness="1" IsVisible="False">
+                  Background="{DynamicResource UnpushedBackground}" BorderBrush="{DynamicResource UnpushedBorder}" BorderThickness="1" IsVisible="False">
             <StackPanel Orientation="Horizontal" Spacing="12">
               <TextBlock x:Name="UnpushedText" VerticalAlignment="Center" />
               <Button x:Name="PushButton" Click="OnPush" />
@@ -205,7 +205,7 @@
                band that is always there is one the operator stops reading — and this is the only
                control on this screen that changes which binary runs tomorrow. -->
           <Border x:Name="SelfBand" Padding="14" CornerRadius="6"
-                  Background="#1A2333" BorderBrush="#2E4160" BorderThickness="1" IsVisible="False">
+                  Background="{DynamicResource SelfBackground}" BorderBrush="{DynamicResource SelfBorder}" BorderThickness="1" IsVisible="False">
             <StackPanel Spacing="8">
               <TextBlock x:Name="SelfTitle" FontWeight="SemiBold" FontSize="16" />
               <TextBlock x:Name="SelfState" TextWrapping="Wrap" Opacity="0.85" />
@@ -230,7 +230,7 @@
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="app:ButtonRow">
                   <Border Padding="12" CornerRadius="6" Margin="0,4,0,0"
-                          Background="#1C1C1C" BorderBrush="#2E2E2E" BorderThickness="1">
+                          Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1">
                     <Grid ColumnDefinitions="*,Auto">
                       <StackPanel Grid.Column="0" Spacing="2">
                         <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
@@ -250,7 +250,7 @@
       </ScrollViewer>
     </Grid>
 
-    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" Margin="0,14,0,0">
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,14,0,0">
       <TextBlock Grid.Column="0" x:Name="Free" Opacity="0.5" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
 
       <!-- Always there, never behind a menu: clause I3 says the stop is immediate, and a stop that
@@ -258,8 +258,10 @@
            button says EVERYTHING, and a stop that spared the pair the operator was not looking at
            would be the one that mattered. -->
       <Button Grid.Column="1" x:Name="StopButton" Click="OnStop" Margin="0,0,12,0"
-              Background="#8A1C1C" Foreground="White" FontWeight="SemiBold" />
-      <ComboBox Grid.Column="2" x:Name="LanguagePicker" MinWidth="140" SelectionChanged="OnLanguageChanged" />
+              Background="{DynamicResource DangerButton}" Foreground="White" FontWeight="SemiBold" />
+      <!-- Dark, light, or as Windows is — remembered with the language between openings. -->
+      <ComboBox Grid.Column="2" x:Name="ThemePicker" MinWidth="170" Margin="0,0,12,0" SelectionChanged="OnThemeChanged" />
+      <ComboBox Grid.Column="3" x:Name="LanguagePicker" MinWidth="140" SelectionChanged="OnLanguageChanged" />
     </Grid>
 
   </Grid>

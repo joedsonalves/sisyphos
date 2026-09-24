@@ -2,6 +2,59 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Sisyphos.App.App"
              RequestedThemeVariant="Dark">
+
+  <!-- Every colour the window chooses for itself, once per theme. The window refers to these by name
+       with DynamicResource, so switching the theme repaints what is already on screen; a colour written
+       straight into MainWindow.axaml is one that stays dark in the light theme. The bands keep their
+       meaning in both: red is the stop, amber is elevation, teal is waiting on purpose. -->
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="SidebarBackground">#161616</SolidColorBrush>
+          <SolidColorBrush x:Key="SidebarBorder">#2A2A2A</SolidColorBrush>
+          <SolidColorBrush x:Key="CardBackground">#1C1C1C</SolidColorBrush>
+          <SolidColorBrush x:Key="CardBorder">#2E2E2E</SolidColorBrush>
+          <SolidColorBrush x:Key="WarningBackground">#3A2A00</SolidColorBrush>
+          <SolidColorBrush x:Key="WarningBorder">#7A5A00</SolidColorBrush>
+          <SolidColorBrush x:Key="DangerBackground">#3A0E0E</SolidColorBrush>
+          <SolidColorBrush x:Key="DangerBorder">#8A1C1C</SolidColorBrush>
+          <SolidColorBrush x:Key="DangerButton">#8A1C1C</SolidColorBrush>
+          <SolidColorBrush x:Key="GoButton">#1F5E3A</SolidColorBrush>
+          <SolidColorBrush x:Key="CalmBackground">#0E2A33</SolidColorBrush>
+          <SolidColorBrush x:Key="CalmBorder">#1C4E5E</SolidColorBrush>
+          <SolidColorBrush x:Key="UnpushedBackground">#331414</SolidColorBrush>
+          <SolidColorBrush x:Key="UnpushedBorder">#5E1C1C</SolidColorBrush>
+          <SolidColorBrush x:Key="SelfBackground">#1A2333</SolidColorBrush>
+          <SolidColorBrush x:Key="SelfBorder">#2E4160</SolidColorBrush>
+          <SolidColorBrush x:Key="SecretForeground">#E0B040</SolidColorBrush>
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="SidebarBackground">#F3F3F3</SolidColorBrush>
+          <SolidColorBrush x:Key="SidebarBorder">#D9D9D9</SolidColorBrush>
+          <SolidColorBrush x:Key="CardBackground">#FAFAFA</SolidColorBrush>
+          <SolidColorBrush x:Key="CardBorder">#DEDEDE</SolidColorBrush>
+          <SolidColorBrush x:Key="WarningBackground">#FFF4D6</SolidColorBrush>
+          <SolidColorBrush x:Key="WarningBorder">#E0B84F</SolidColorBrush>
+          <SolidColorBrush x:Key="DangerBackground">#FDECEC</SolidColorBrush>
+          <SolidColorBrush x:Key="DangerBorder">#E3A0A0</SolidColorBrush>
+          <SolidColorBrush x:Key="DangerButton">#B3261E</SolidColorBrush>
+          <SolidColorBrush x:Key="GoButton">#2E7D4F</SolidColorBrush>
+          <SolidColorBrush x:Key="CalmBackground">#E6F3F7</SolidColorBrush>
+          <SolidColorBrush x:Key="CalmBorder">#9CCBDA</SolidColorBrush>
+          <SolidColorBrush x:Key="UnpushedBackground">#FBEAEA</SolidColorBrush>
+          <SolidColorBrush x:Key="UnpushedBorder">#E0A8A8</SolidColorBrush>
+          <SolidColorBrush x:Key="SelfBackground">#EAF0FA</SolidColorBrush>
+          <SolidColorBrush x:Key="SelfBorder">#A9BCDC</SolidColorBrush>
+          <SolidColorBrush x:Key="SecretForeground">#8A5A00</SolidColorBrush>
+        </ResourceDictionary>
+
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+
   <Application.Styles>
     <FluentTheme />
   </Application.Styles>

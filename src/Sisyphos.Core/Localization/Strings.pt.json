@@ -145,6 +145,11 @@
   "chair.modelLine": "modelo: {0}  ·  esforço: {1}",
   "chair.ladder": "pela escada ({0} → {1})",
 
+
+  "theme.dark": "Tema escuro",
+  "theme.light": "Tema claro",
+  "theme.system": "Tema do Windows",
+
   "watch.free": "Tudo aqui foi medido pela ferramenta. Nada disso custou um token.",
   "language.name": "Português"
 }

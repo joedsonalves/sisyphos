@@ -129,7 +129,8 @@ reads a dossier, Opus audits) or pinned to one model; the worker's model; and ho
 and each chair switches at **its next turn**: the bridge types `/model` and `/effort` into its window
 before the next mission or dossier, never in the middle of one.
 
-**STOP EVERYTHING** at the bottom stops every session on the list, not just the one on screen.
+**STOP EVERYTHING** at the bottom stops every session on the list, not just the one on screen. Beside
+it: the theme — dark, light, or as Windows is — and the language, both remembered between openings.
 
 ### From the command line
 

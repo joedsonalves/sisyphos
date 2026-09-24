@@ -145,6 +145,11 @@
   "chair.modelLine": "model: {0}  ·  effort: {1}",
   "chair.ladder": "by the ladder ({0} → {1})",
 
+
+  "theme.dark": "Dark theme",
+  "theme.light": "Light theme",
+  "theme.system": "Windows theme",
+
   "watch.free": "Everything here was measured by the tool. None of it cost a token.",
   "language.name": "English"
 }

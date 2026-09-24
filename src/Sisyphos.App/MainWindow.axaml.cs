@@ -2,10 +2,12 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Platform.Storage;
+using Avalonia.Styling;
 using Avalonia.Threading;
 
 using Sisyphos.Core;
@@ -92,6 +94,9 @@ internal sealed class SessionView(SisyphosPaths paths)
 public partial class MainWindow : Window
 {
     private readonly SessionRegistry _registry = new();
+    private readonly WindowPreferencesStore _preferences = new();
+    private WindowPreferences _chosen;
+    private bool _ready;
     private readonly Dictionary<string, (BridgeLife Life, int? Pid)> _bridges = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _launched = new(StringComparer.OrdinalIgnoreCase);
     private readonly string? _cli;
@@ -122,7 +127,12 @@ public partial class MainWindow : Window
 
         _cli = FindCli(cli);
         _asked = root;
-        _text = Localizer.For();
+
+        // The operator's theme and language from the last time, before anything is drawn: a window that
+        // flashed dark and then turned light would be the one thing the light theme is meant to spare.
+        _chosen = _preferences.Read();
+        _text = Localizer.For(_chosen.Language);
+        Apply(_chosen.Theme);
 
         var picker = this.FindControl<ComboBox>("LanguagePicker")!;
         picker.ItemsSource = Localizer.Offered().Select(l => l.Name).ToList();
@@ -172,6 +182,10 @@ public partial class MainWindow : Window
             Refresh();
         };
         _refresh.Start();
+
+        // From here on a pick is the operator's, and is remembered. Before, it was the window filling
+        // its own selectors, and remembering that would pin the machine's language as if chosen.
+        _ready = true;
     }
 
     // ---- language -----------------------------------------------------------------------------
@@ -239,6 +253,13 @@ public partial class MainWindow : Window
         Label("RollbackButton", "self.rollback");
         Label("PushButton", "journal.push");
         Text("Free", "watch.free");
+
+        var themes = this.FindControl<ComboBox>("ThemePicker")!;
+        var ready = _ready;
+        _ready = false;
+        themes.ItemsSource = new[] { _text["theme.dark"], _text["theme.light"], _text["theme.system"] };
+        themes.SelectedIndex = (int)_chosen.Theme;
+        _ready = ready;
         Label("StopButton", "stop.button");
         Label("ResumeButton", "stop.resume");
         Text("StopExplain", "stop.explain");
@@ -256,9 +277,59 @@ public partial class MainWindow : Window
         }
 
         _text = Localizer.For(Localizer.Offered()[picker.SelectedIndex].Tag);
+
+        // Only a pick is remembered. The window selecting the machine's language in its own picker at
+        // startup is not the operator choosing it, and remembering it would stop the window following
+        // the machine the day its language changes.
+        if (_ready)
+        {
+            Remember(_chosen with { Language = _text.Language });
+        }
+
         Retranslate();
         RefreshSessions(force: true);
         Refresh();
+    }
+
+    private void OnThemeChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready || sender is not ComboBox { SelectedIndex: >= 0 and <= 2 } picker)
+        {
+            return;
+        }
+
+        var theme = (WindowTheme)picker.SelectedIndex;
+        Apply(theme);
+        Remember(_chosen with { Theme = theme });
+    }
+
+    /// <summary>Puts the whole application on a theme. Every colour the window chose is a theme resource, so it repaints.</summary>
+    private static void Apply(WindowTheme theme)
+    {
+        if (Application.Current is { } app)
+        {
+            app.RequestedThemeVariant = theme switch
+            {
+                WindowTheme.Light => ThemeVariant.Light,
+                WindowTheme.System => ThemeVariant.Default,
+                _ => ThemeVariant.Dark,
+            };
+        }
+    }
+
+    private void Remember(WindowPreferences chosen)
+    {
+        _chosen = chosen;
+
+        try
+        {
+            _preferences.Write(chosen);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Not remembered means the next opening is dark, or in the machine's language. The choice
+            // still holds for this one.
+        }
     }
 
     // ---- the list -----------------------------------------------------------------------------
