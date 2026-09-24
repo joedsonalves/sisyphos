@@ -176,7 +176,7 @@ public sealed class BridgeServer : IAsyncDisposable
         Directory.CreateDirectory(_host.Paths.StateRoot);
         File.WriteAllText(
             _host.Paths.BridgeHandshakeFile,
-            JsonSerializer.Serialize(new Handshake(Endpoint, Port, Token, _host.Paths.RepositoryRoot), Json),
+            JsonSerializer.Serialize(new Handshake(Endpoint, Port, Token, _host.Paths.RepositoryRoot, Environment.ProcessId), Json),
             new UTF8Encoding(false));
     }
 

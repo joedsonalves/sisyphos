@@ -5,7 +5,11 @@ namespace Sisyphos.Core.Bridge;
 /// <param name="Port">The port in force.</param>
 /// <param name="Token">32 bytes, hex. Required on every call but <c>/health</c>.</param>
 /// <param name="Root">The project SISYPHOS is pointed at, so a client can tell it is the right one.</param>
-public sealed record Handshake(string Endpoint, int Port, string Token, string Root);
+/// <param name="Pid">
+/// The process serving it, so the operator's window can end it when they delete the session. Null in
+/// a handshake written before it was recorded.
+/// </param>
+public sealed record Handshake(string Endpoint, int Port, string Token, string Root, int? Pid = null);
 
 /// <param name="Chair">Which chair gets the mission, and therefore whose turn opens.</param>
 /// <param name="Text">The mission, delivered verbatim into that chair's window.</param>

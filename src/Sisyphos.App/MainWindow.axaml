@@ -2,19 +2,16 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="clr-namespace:Sisyphos.App"
         x:Class="Sisyphos.App.MainWindow"
-        Width="980" Height="720"
-        MinWidth="720" MinHeight="520"
+        Width="1200" Height="800"
+        MinWidth="920" MinHeight="580"
         Title="SISYPHOS">
 
   <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="20">
 
-    <!-- The heading carries the project, because a window that does not say which repository it is
-         pointed at is a window the operator will one day read about the wrong project. -->
     <StackPanel Grid.Row="0" Spacing="2">
       <!-- Not x:Name="Title": Window already has one, and the generated field would hide it. -->
       <TextBlock x:Name="Heading" FontSize="22" FontWeight="SemiBold" Text="SISYPHOS" />
       <TextBlock x:Name="Subtitle" Opacity="0.7" TextWrapping="Wrap" />
-      <TextBlock x:Name="Root" Opacity="0.5" FontSize="12" TextWrapping="Wrap" />
     </StackPanel>
 
     <!-- The elevation warning, with the three answers the design requires. It is a band rather
@@ -33,109 +30,212 @@
       </StackPanel>
     </Border>
 
-    <ScrollViewer Grid.Row="2" Margin="0,14,0,0">
-      <StackPanel Spacing="14">
+    <Grid Grid.Row="2" ColumnDefinitions="300,*" Margin="0,14,0,0">
 
-        <!-- The stop, first and red, because it is the operator's own act and the one state in which
-             nothing else on this screen moves by itself. Its button is the only way back from here
-             that is not typed. -->
-        <Border x:Name="StopBand" Padding="14" CornerRadius="6"
-                Background="#3A0E0E" BorderBrush="#8A1C1C" BorderThickness="1" IsVisible="False">
-          <StackPanel Spacing="8">
-            <TextBlock x:Name="StopTitle" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap" />
-            <TextBlock x:Name="StopWhy" TextWrapping="Wrap" Opacity="0.85" />
-            <TextBlock x:Name="StopExplain" TextWrapping="Wrap" Opacity="0.6" FontSize="12" />
-            <Button x:Name="ResumeButton" Click="OnResume" />
-          </StackPanel>
-        </Border>
-
-        <ItemsControl x:Name="Chairs">
-          <ItemsControl.ItemTemplate>
-            <!-- x:DataType is required: compiled bindings are on, and without it every {Binding}
-                 here fails at build time against a pseudo-type rather than silently at run time. -->
-            <DataTemplate x:DataType="app:ChairRow">
-              <Border Padding="14" CornerRadius="6" Margin="0,0,0,8"
-                      Background="#1C1C1C" BorderBrush="#2E2E2E" BorderThickness="1">
-                <StackPanel Spacing="4">
-                  <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" FontSize="16" />
-                  <TextBlock Text="{Binding State}" Opacity="0.85" />
-                  <TextBlock Text="{Binding Model}" Opacity="0.6" FontSize="12" />
-                  <TextBlock Text="{Binding Window}" Opacity="0.6" FontSize="12" />
+      <!-- Every project a pair was started on, on this machine. The operator picks here, and decides
+           there: continue, or delete. Nothing about which project the window is looking at is decided
+           by the folder it happened to be started from any more. -->
+      <Border Grid.Column="0" Margin="0,0,16,0" Padding="10" CornerRadius="6"
+              Background="#161616" BorderBrush="#2A2A2A" BorderThickness="1">
+        <Grid RowDefinitions="Auto,*,Auto">
+          <TextBlock Grid.Row="0" x:Name="SessionsTitle" FontWeight="SemiBold" FontSize="16" Margin="4,0,0,8" />
+          <ListBox Grid.Row="1" x:Name="SessionList" SelectionChanged="OnSessionPicked" Background="Transparent">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="app:SessionRow">
+                <StackPanel Spacing="2" Margin="2,4">
+                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding State}" FontSize="12" Opacity="0.85" />
+                  <TextBlock Text="{Binding Last}" FontSize="11" Opacity="0.5" />
                 </StackPanel>
-              </Border>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock Grid.Row="1" x:Name="SessionsEmpty" Opacity="0.6" TextWrapping="Wrap" Margin="4" IsVisible="False" />
+          <Button Grid.Row="2" x:Name="NewSessionButton" Click="OnNewSession" Margin="0,10,0,0"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+        </Grid>
+      </Border>
 
-        <Border x:Name="ParkedBand" Padding="14" CornerRadius="6"
-                Background="#0E2A33" BorderBrush="#1C4E5E" BorderThickness="1" IsVisible="False">
-          <StackPanel Spacing="4">
-            <TextBlock x:Name="ParkedTitle" FontWeight="SemiBold" />
-            <TextBlock x:Name="ParkedExplain" TextWrapping="Wrap" Opacity="0.85" />
+      <!-- A new session: the folder, and the first order in the operator's own words. -->
+      <ScrollViewer Grid.Column="1" x:Name="NewSessionPanel" IsVisible="False">
+        <StackPanel Spacing="10" Margin="0,0,12,0">
+          <TextBlock x:Name="NewTitle" FontSize="20" FontWeight="SemiBold" />
+
+          <TextBlock x:Name="FolderLabel" FontWeight="SemiBold" Margin="0,6,0,0" />
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBox Grid.Column="0" x:Name="FolderBox" TextChanged="OnFolderTyped" />
+            <Button Grid.Column="1" x:Name="BrowseButton" Click="OnBrowse" Margin="8,0,0,0" />
+          </Grid>
+          <TextBlock x:Name="FolderNote" Opacity="0.65" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
+
+          <TextBlock x:Name="PromptLabel" FontWeight="SemiBold" Margin="0,6,0,0" />
+          <TextBox x:Name="PromptBox" AcceptsReturn="True" TextWrapping="Wrap"
+                   MinHeight="220" MaxHeight="460" TextChanged="OnPromptTyped" />
+          <TextBlock x:Name="PromptSecret" Foreground="#E0B040" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
+
+          <TextBlock x:Name="PublicationLabel" FontWeight="SemiBold" Margin="0,6,0,0" />
+          <WrapPanel>
+            <ComboBox x:Name="PublicationPicker" MinWidth="360" Margin="0,0,14,6" />
+            <CheckBox x:Name="PublicCheck" Margin="0,0,0,6" />
+          </WrapPanel>
+          <CheckBox x:Name="AutostartCheck" />
+
+          <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,8,0,0">
+            <Button x:Name="StartButton" Click="OnStartSession" Padding="20,8"
+                    Background="#1F5E3A" Foreground="White" FontWeight="SemiBold" />
+            <TextBlock x:Name="NewSays" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="560" Opacity="0.85" />
           </StackPanel>
-        </Border>
+        </StackPanel>
+      </ScrollViewer>
 
-        <Border x:Name="UnpushedBand" Padding="14" CornerRadius="6"
-                Background="#331414" BorderBrush="#5E1C1C" BorderThickness="1" IsVisible="False">
-          <StackPanel Orientation="Horizontal" Spacing="12">
-            <TextBlock x:Name="UnpushedText" VerticalAlignment="Center" />
-            <Button x:Name="PushButton" Click="OnPush" />
+      <!-- The session picked. -->
+      <ScrollViewer Grid.Column="1" x:Name="SessionPanel" IsVisible="False">
+        <StackPanel Spacing="14" Margin="0,0,12,0">
+
+          <StackPanel Spacing="3">
+            <TextBlock x:Name="SessionName" FontSize="20" FontWeight="SemiBold" />
+            <!-- The project and where its work goes, side by side: a window that shows a project
+                 without saying whether it is being published is one the operator reads wrong once. -->
+            <TextBlock x:Name="Root" Opacity="0.55" FontSize="12" TextWrapping="Wrap" />
+            <TextBlock x:Name="SessionState" Opacity="0.9" TextWrapping="Wrap" />
+            <TextBlock x:Name="SessionTurn" Opacity="0.6" FontSize="12" TextWrapping="Wrap" />
           </StackPanel>
-        </Border>
 
-        <!-- SISYPHOS working on SISYPHOS. Shown only when there is something to decide, because a
-             band that is always there is one the operator stops reading — and this is the only
-             control on this screen that changes which binary runs tomorrow. -->
-        <Border x:Name="SelfBand" Padding="14" CornerRadius="6"
-                Background="#1A2333" BorderBrush="#2E4160" BorderThickness="1" IsVisible="False">
+          <Border Padding="14" CornerRadius="6" Background="#1C1C1C" BorderBrush="#2E2E2E" BorderThickness="1">
+            <StackPanel Spacing="6">
+              <TextBlock x:Name="ObjectiveTitle" FontWeight="SemiBold" />
+              <TextBlock x:Name="ObjectiveText" TextWrapping="Wrap" Opacity="0.8" MaxLines="8" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+          </Border>
+
           <StackPanel Spacing="8">
-            <TextBlock x:Name="SelfTitle" FontWeight="SemiBold" FontSize="16" />
-            <TextBlock x:Name="SelfState" TextWrapping="Wrap" Opacity="0.85" />
-
-            <!-- ⚠️ The English text from Core, verbatim, in both languages. It describes the one
-                 irreversible act in the product, and a second copy of it in a translation table is
-                 a second copy that drifts — the operator would then be agreeing to whichever of the
-                 two they happened to read. -->
-            <TextBlock x:Name="SelfMeans" TextWrapping="Wrap" Opacity="0.6" FontSize="12" FontFamily="Consolas" />
-
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <Button x:Name="PromoteButton" Click="OnPromote" />
-              <Button x:Name="RollbackButton" Click="OnRollback" IsVisible="False" />
+            <TextBox x:Name="OrderBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90" MaxHeight="320" TextChanged="OnOrderTyped" />
+            <TextBlock x:Name="OrderSecret" Foreground="#E0B040" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <Button x:Name="ContinueButton" Click="OnContinue" Padding="20,8"
+                      Background="#1F5E3A" Foreground="White" FontWeight="SemiBold" />
+              <Button x:Name="DeleteButton" Click="OnDelete" Padding="14,8" />
+              <TextBlock x:Name="SessionSays" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="560" Opacity="0.85" />
             </StackPanel>
           </StackPanel>
-        </Border>
 
-        <StackPanel Spacing="6">
-          <TextBlock x:Name="ButtonsTitle" FontWeight="SemiBold" FontSize="16" />
-          <TextBlock x:Name="Policy" Opacity="0.6" FontSize="12" TextWrapping="Wrap" />
-          <ItemsControl x:Name="Buttons">
+          <!-- Two clicks, and the second is on a band that says exactly what goes and what stays.
+               Deleting is the one act here that takes something away from the operator. -->
+          <Border x:Name="DeleteBand" Padding="14" CornerRadius="6"
+                  Background="#3A0E0E" BorderBrush="#8A1C1C" BorderThickness="1" IsVisible="False">
+            <StackPanel Spacing="8">
+              <TextBlock x:Name="DeleteTitle" FontWeight="SemiBold" FontSize="16" />
+              <TextBlock x:Name="DeleteExplain" TextWrapping="Wrap" Opacity="0.85" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="DeleteYes" Click="OnDeleteConfirmed" Background="#8A1C1C" Foreground="White" FontWeight="SemiBold" />
+                <Button x:Name="DeleteNo" Click="OnDeleteCancelled" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <!-- The stop, first and red, because it is the operator's own act and the one state in which
+               nothing else on this screen moves by itself. Its button is the only way back from here
+               that is not typed. -->
+          <Border x:Name="StopBand" Padding="14" CornerRadius="6"
+                  Background="#3A0E0E" BorderBrush="#8A1C1C" BorderThickness="1" IsVisible="False">
+            <StackPanel Spacing="8">
+              <TextBlock x:Name="StopTitle" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap" />
+              <TextBlock x:Name="StopWhy" TextWrapping="Wrap" Opacity="0.85" />
+              <TextBlock x:Name="StopExplain" TextWrapping="Wrap" Opacity="0.6" FontSize="12" />
+              <Button x:Name="ResumeButton" Click="OnResume" />
+            </StackPanel>
+          </Border>
+
+          <ItemsControl x:Name="Chairs">
             <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="app:ButtonRow">
-                <Border Padding="12" CornerRadius="6" Margin="0,4,0,0"
+              <!-- x:DataType is required: compiled bindings are on, and without it every {Binding}
+                   here fails at build time against a pseudo-type rather than silently at run time. -->
+              <DataTemplate x:DataType="app:ChairRow">
+                <Border Padding="14" CornerRadius="6" Margin="0,0,0,8"
                         Background="#1C1C1C" BorderBrush="#2E2E2E" BorderThickness="1">
-                  <Grid ColumnDefinitions="*,Auto">
-                    <StackPanel Grid.Column="0" Spacing="2">
-                      <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
-                      <TextBlock Text="{Binding Command}" FontFamily="Consolas" Opacity="0.75" TextWrapping="Wrap" />
-                      <TextBlock Text="{Binding Why}" Opacity="0.55" FontSize="12" TextWrapping="Wrap" />
-                    </StackPanel>
-                    <Button Grid.Column="1" Content="{Binding RunLabel}" Tag="{Binding Id}"
-                            IsVisible="{Binding Waiting}" Click="OnRunButton" VerticalAlignment="Center" />
-                  </Grid>
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" FontSize="16" />
+                    <TextBlock Text="{Binding State}" Opacity="0.85" />
+                    <TextBlock Text="{Binding Model}" Opacity="0.6" FontSize="12" />
+                    <TextBlock Text="{Binding Window}" Opacity="0.6" FontSize="12" />
+                  </StackPanel>
                 </Border>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-        </StackPanel>
 
-      </StackPanel>
-    </ScrollViewer>
+          <Border x:Name="ParkedBand" Padding="14" CornerRadius="6"
+                  Background="#0E2A33" BorderBrush="#1C4E5E" BorderThickness="1" IsVisible="False">
+            <StackPanel Spacing="4">
+              <TextBlock x:Name="ParkedTitle" FontWeight="SemiBold" />
+              <TextBlock x:Name="ParkedExplain" TextWrapping="Wrap" Opacity="0.85" />
+            </StackPanel>
+          </Border>
+
+          <Border x:Name="UnpushedBand" Padding="14" CornerRadius="6"
+                  Background="#331414" BorderBrush="#5E1C1C" BorderThickness="1" IsVisible="False">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock x:Name="UnpushedText" VerticalAlignment="Center" />
+              <Button x:Name="PushButton" Click="OnPush" />
+            </StackPanel>
+          </Border>
+
+          <!-- SISYPHOS working on SISYPHOS. Shown only when there is something to decide, because a
+               band that is always there is one the operator stops reading — and this is the only
+               control on this screen that changes which binary runs tomorrow. -->
+          <Border x:Name="SelfBand" Padding="14" CornerRadius="6"
+                  Background="#1A2333" BorderBrush="#2E4160" BorderThickness="1" IsVisible="False">
+            <StackPanel Spacing="8">
+              <TextBlock x:Name="SelfTitle" FontWeight="SemiBold" FontSize="16" />
+              <TextBlock x:Name="SelfState" TextWrapping="Wrap" Opacity="0.85" />
+
+              <!-- ⚠️ The English text from Core, verbatim, in both languages. It describes the one
+                   irreversible act in the product, and a second copy of it in a translation table is
+                   a second copy that drifts — the operator would then be agreeing to whichever of the
+                   two they happened to read. -->
+              <TextBlock x:Name="SelfMeans" TextWrapping="Wrap" Opacity="0.6" FontSize="12" FontFamily="Consolas" />
+
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="PromoteButton" Click="OnPromote" />
+                <Button x:Name="RollbackButton" Click="OnRollback" IsVisible="False" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <StackPanel Spacing="6">
+            <TextBlock x:Name="ButtonsTitle" FontWeight="SemiBold" FontSize="16" />
+            <TextBlock x:Name="Policy" Opacity="0.6" FontSize="12" TextWrapping="Wrap" />
+            <ItemsControl x:Name="Buttons">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="app:ButtonRow">
+                  <Border Padding="12" CornerRadius="6" Margin="0,4,0,0"
+                          Background="#1C1C1C" BorderBrush="#2E2E2E" BorderThickness="1">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Grid.Column="0" Spacing="2">
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding Command}" FontFamily="Consolas" Opacity="0.75" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding Why}" Opacity="0.55" FontSize="12" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Content="{Binding RunLabel}" Tag="{Binding Id}"
+                              IsVisible="{Binding Waiting}" Click="OnRunButton" VerticalAlignment="Center" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
 
     <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" Margin="0,14,0,0">
       <TextBlock Grid.Column="0" x:Name="Free" Opacity="0.5" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
 
       <!-- Always there, never behind a menu: clause I3 says the stop is immediate, and a stop that
-           has to be found first is not. -->
+           has to be found first is not. With several sessions it stops every one of them — the
+           button says EVERYTHING, and a stop that spared the pair the operator was not looking at
+           would be the one that mattered. -->
       <Button Grid.Column="1" x:Name="StopButton" Click="OnStop" Margin="0,0,12,0"
               Background="#8A1C1C" Foreground="White" FontWeight="SemiBold" />
       <ComboBox Grid.Column="2" x:Name="LanguagePicker" MinWidth="140" SelectionChanged="OnLanguageChanged" />

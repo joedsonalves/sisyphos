@@ -15,6 +15,7 @@ using Sisyphos.Core.Identity;
 using Sisyphos.Core.Recovery;
 using Sisyphos.Core.Reflexive;
 using Sisyphos.Core.Safety;
+using Sisyphos.Core.Sessions;
 using Sisyphos.Core.Skills;
 using Sisyphos.Core.Interviewing;
 using Sisyphos.Core.Quota;
@@ -672,6 +673,8 @@ internal static class Program
                 reopened.Add(back.Chair);
             }
         }
+
+        new SessionRegistry().Remember(paths.RepositoryRoot);
         var rotation = new ChairRotation(host, ceiling, launcher, courier, engine, new RepoFacts(paths), paths);
         var bridge = new BridgeServer(
             host, engine, new Interview(paths), quota, courier, models, new RepoJournal(paths, github: new GitHubCli()), watch,
@@ -2063,6 +2066,7 @@ internal static class Program
             sisyphos — the pair's hands and mouth.
 
               start  --text "<what you want done>"             the whole night, in one command
+                     | --text-file <file>                      the same words, from a file (UTF-8)
                      [--root <dir>] [--ask-me]                 --ask-me keeps buttons waiting for you
                                                                on a project that already has a pair, the
                                                                words are an order added to its charter
@@ -2271,7 +2275,16 @@ internal static class Program
             return 2;
         }
 
-        var objective = Argument(args, "--text") ?? Argument(args, "--do") ?? string.Empty;
+        string objective;
+        try
+        {
+            objective = Argument(args, "--text") ?? Argument(args, "--do") ?? TextFile(args) ?? string.Empty;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"The text file could not be read: {e.Message}");
+            return 1;
+        }
 
         Console.WriteLine($"project   {paths.RepositoryRoot}");
 
@@ -2298,6 +2311,9 @@ internal static class Program
         {
             Console.WriteLine($"{step.Name,-10}{(step.Done ? "set" : "kept")}  {step.Says}");
         }
+
+        // So the operator's window lists it, whichever way it was started.
+        new SessionRegistry().Remember(paths.RepositoryRoot);
 
         if (args.Contains("--autostart"))
         {
@@ -2368,6 +2384,36 @@ internal static class Program
             args,
             brief: [.. seatings.Where(s => s.Outcome is SeatingOutcome.Opened).Select(s => s.Chair)],
             firstMission: continuing ? null : objective);
+    }
+
+    /// <summary>
+    /// The text of <c>--text-file</c>, read as UTF-8 — and consumed, when the operator's window wrote it.
+    /// </summary>
+    /// <remarks>
+    /// The window hands its prompt over in a file rather than on the command line, because an order
+    /// is paragraphs with quotes and line breaks, and a command line is one line that cmd.exe
+    /// re-parses. A file the window wrote lives in its own inbox and is deleted once read: it may
+    /// carry a pointer to a key, and nothing needs a second copy of it. Any other file is the
+    /// operator's, and is left exactly where it is.
+    /// </remarks>
+    private static string? TextFile(string[] args)
+    {
+        if (Argument(args, "--text-file") is not { } file)
+        {
+            return null;
+        }
+
+        var text = File.ReadAllText(file, Encoding.UTF8);
+
+        if (string.Equals(
+                Path.GetDirectoryName(Path.GetFullPath(file))?.TrimEnd(Path.DirectorySeparatorChar),
+                SessionRegistry.Inbox().TrimEnd(Path.DirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            File.Delete(file);
+        }
+
+        return text;
     }
 
     /// <summary>

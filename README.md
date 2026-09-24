@@ -98,29 +98,33 @@ $S = "C:\...\SISYPHOS\src\Sisyphos.Cli\bin\Debug\net10.0-windows\sisyphos.exe"
 > If the window is elevated and your terminal is not, `taskkill` cannot reach it; close the window.
 > And note that this also kills the bridge if `serve` is running in the same binary.
 
-## Which project it is pointed at
+## The window: your sessions
 
-There is no project picker. **The working directory is the aim**, for both binaries: SISYPHOS walks
-up from where it was started looking for a `.git` or a `.sisyphos` directory, and the first one it
-finds is the project.
+The window lists **every project a pair has been started on, on this machine** — whether its bridge is
+really up (asked of the bridge, not read from the file a dead one leaves behind), when it last moved,
+and where its work goes. Click one to see its chairs and its charter, and to decide:
 
-```powershell
-cd "C:\path\to\the\project"        # every verb below now applies to that project
-& $S chairs                        # ...and prints which one it decided on
-```
+- **Continue** — brings the bridge up if nothing is serving the project, brings both chairs back with
+  the context they had, lifts your STOP if there is one, and carries on from where it stopped. Text in
+  the box above it goes in as a **new order**: into the charter, and to the supervisor.
+- **Delete session** — asks once more, then closes both chairs, stops the bridge, removes the logon
+  task, and sends `.sisyphos` (charter, turns, verdicts, clock, secrets) and the playbooks to the
+  **Recycle Bin**. The code, git and GitHub are never touched.
 
-The CLI also takes `--root <dir>` on **every** verb, so you can drive another project without
-leaving the directory you are in:
+**+ New session** takes a folder — one that does not exist yet is fine — and **the first order, in your
+own words**, with where the work goes and whether the pair comes back by itself after a reboot. It
+hands all of it to `sisyphos start`, in a console of its own, minimized: that console is the bridge.
+
+**STOP EVERYTHING** at the bottom stops every session on the list, not just the one on screen.
+
+### From the command line
+
+The CLI aims by working directory — it walks up from where it was started to the first `.git` or
+`.sisyphos` — and takes `--root <dir>` on every verb:
 
 ```powershell
 & $S chairs --root "C:\path\to\the\project"
-```
-
-The window takes no arguments at all. To point it somewhere, launch it from there:
-
-```powershell
-Start-Process "C:\...\src\Sisyphos.App\bin\Debug\net10.0-windows\Sisyphos.exe" `
-              -WorkingDirectory "C:\path\to\the\project"
+& $S start --root "C:\projects\habit tracker" --text-file order.txt   # the order from a UTF-8 file
 ```
 
 ## Elevate first

@@ -107,6 +107,31 @@ public static class Playbooks
                 : $"Installed in .claude/skills, kept out of this project's history: {string.Join(", ", installed)}.");
     }
 
+    /// <summary>Takes the playbooks back out of the project, when the operator deletes its session.</summary>
+    /// <remarks>
+    /// Only the folders SISYPHOS ships, by name — never the rest of <c>.claude/skills</c>, which may
+    /// hold the operator's own. Nothing is lost: every <c>start</c> installs them again from the binary.
+    /// The lines in <c>.git/info/exclude</c> stay, because an exclusion that matches nothing costs
+    /// nothing and removing lines from a file the operator may have edited is not worth the risk.
+    /// </remarks>
+    /// <returns>The playbooks that were there and are gone.</returns>
+    public static IReadOnlyList<string> Remove(SisyphosPaths paths)
+    {
+        var removed = new List<string>();
+
+        foreach (var name in Names)
+        {
+            var folder = Path.Combine(Folder(paths), name);
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+                removed.Add(name);
+            }
+        }
+
+        return removed;
+    }
+
     /// <summary>One line per playbook, for the briefing: the name and what it is for.</summary>
     public static string Index() =>
         string.Join(Environment.NewLine, Names.Select(name => $"  {name} — {First(Description(name))}"));
