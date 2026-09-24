@@ -625,7 +625,11 @@ internal static class Program
         // ⚠️ Read at every turn, not held from here. The operator changes models and effort in the
         // window while the pair runs; what was read at startup stays only as the fallback for a
         // pair.json broken mid-night.
-        PairConfig InForce() => PairConfig.ReadOr(paths, config);
+        //
+        // The fallback moves with every good read: an operator who picked a new model at midnight and
+        // mistyped the file at two keeps the model they picked, not the one the bridge came up on.
+        var lastGood = config;
+        PairConfig InForce() => lastGood = PairConfig.ReadOr(paths, lastGood);
 
         var ladder = new TriageLadder(paths, config.Models) { Plan = () => InForce().Models };
         var engine = new PairEngine(host, new MachineGate(paths), new RepoFacts(paths), ladder);
